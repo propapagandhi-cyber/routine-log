@@ -55,6 +55,13 @@ v1.2（2026-11-16）：
   保存先（`routine/p1/2026.json` と `routine/config.json`）にも反映ずみ（取り込んだままの記録だけを書きかえた）。
 - 選択肢ごとの説明（`optionNotes`）を設定で書けるようにした。入力画面では、選んだ選択肢の説明と、説明の一覧を出す。
 
+v1.5（2026-12-12、Antigravity が作業した）：
+- 新規アプリ `HomeDrill`（おうちドリル、`../HomeDrill/`）との `Routine-data` 共有・自動集計連携を追加。
+  - `ghstore.js` にバイナリ読み書き（`writeBase64` / `blobBase64` / `readBase64`）および `drill/` レイアウト定義を追加（`kindOf()` は `drill/settings.json` と `drill/records-<年>.json` のみ対象とし、画像や進捗は読まない）。
+  - 項目タイプ `drill`（`ドリル（自動）`、目標枚数・任意教科フィルタ）と人設定 `drillId` を追加。
+  - 自動テスト全件合格を確認（未 push、Ken の実機確認・push 指示待ち）。
+  - 注意：`../Sheet-Music/練習記録アプリ/ghstore.js` は未更新（`piano-log` の動作に影響はないが、次に `piano-log` を触るときに揃える）。
+
 1. マイクでの計測を、v3.0 の iPad で一度試す。
 2. ほかの端末（iPhone など）に設定用リンクを送ってつなげる。時刻の入力（ホイール）と、ホーム画面に追加したときの動きを見る。
 3. 子供の項目と基準時刻を設定で決める。

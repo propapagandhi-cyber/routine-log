@@ -31,7 +31,7 @@
   }
 
   // ---------- storage ----------
-  const LS = { config: 'rl.config', entries: 'rl.entries', queue: 'rl.waiting', piano: 'rl.piano', conn: 'rl.conn', files: 'rl.files', sel: 'rl.sel' };
+  const LS = { config: 'rl.config', entries: 'rl.entries', queue: 'rl.waiting', piano: 'rl.piano', drill: 'rl.drill', conn: 'rl.conn', files: 'rl.files', sel: 'rl.sel' };
   function load(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked or full */ } }
   const slim = (e) => ({ id: e.id, date: e.date, person: e.person, item: e.item, result: e.result, value: e.value, updatedAt: e.updatedAt });
@@ -42,6 +42,9 @@
   const NO_PIANO = { records: [], since: '', sinceSetting: '', people: [] };
   let piano = Object.assign({}, NO_PIANO, load(LS.piano, null));
   let pianoIdx = K.pianoIndex(piano.records);
+  const NO_DRILL = { records: [], since: '', sinceSetting: '', children: [] };
+  let drill = Object.assign({}, NO_DRILL, load(LS.drill, null));
+  let drillIdx = K.drillIndex(drill.records);
   let selId = load(LS.sel, '');
   // the data repository on GitHub (see ghstore.js / sync.js)
   let conn = load(LS.conn, null);                 // { owner, repo, token, branch, api } from the 接続コード
@@ -58,7 +61,7 @@
   let ym = { y: +today.slice(0, 4), m: +today.slice(5, 7) };
   let year = ym.y;
 
-  const ctx = () => ({ entries, piano: pianoIdx, since: piano.since, today });
+  const ctx = () => ({ entries, piano: pianoIdx, since: piano.since, drill: drillIdx, drillSince: drill.since, today });
   const person = () => config.people.find((p) => p.id === selId) || config.people[0];
   const colorOf = (p) => `var(--p${(p.color || 0) % C.colors})`;
   const MEMO = { id: C.memoItem, name: 'メモ' };
@@ -148,22 +151,32 @@
   /** Takes over what changed in the repository since the last look. */
   function applyPull(got) {
     let pianoChanged = false;
+    let drillChanged = false;
     const dropYear = (y) => { piano.records = piano.records.filter((r) => !String(r.date).startsWith(String(y))); pianoChanged = true; };
+    const dropDrillYear = (y) => { drill.records = drill.records.filter((r) => !String(r.date).startsWith(String(y))); drillChanged = true; };
     for (const f of got.files) {
       if (f.kind === 'routineYear') adoptFile(f.person, f.year, f.entries);
       else if (f.kind === 'routineConfig') adoptConfig(f.config);
       else if (f.kind === 'pianoYear') { dropYear(f.year); piano.records = piano.records.concat(f.records); }
+      else if (f.kind === 'drillYear') { dropDrillYear(f.year); drill.records = drill.records.concat(f.records); }
+      else if (f.kind === 'drillSettings') { drill.children = (f.settings && f.settings.children) || []; drill.sinceSetting = (f.settings && f.settings.since) || ''; drillChanged = true; }
       else { piano.people = (f.settings && f.settings.people) || []; piano.sinceSetting = (f.settings && f.settings.since) || ''; pianoChanged = true; }
     }
     for (const path of got.removed) {
       const k = L.kindOf(path);
       if (k && k.kind === 'routineYear') adoptFile(k.person, k.year, []);
       if (k && k.kind === 'pianoYear') dropYear(k.year);
+      if (k && k.kind === 'drillYear') dropDrillYear(k.year);
     }
     if (pianoChanged) {
       piano.since = K.pianoSince({ since: piano.sinceSetting }, piano.records);
       pianoIdx = K.pianoIndex(piano.records);
       save(LS.piano, piano);
+    }
+    if (drillChanged) {
+      drill.since = K.drillSince({ since: drill.sinceSetting }, drill.records);
+      drillIdx = K.drillIndex(drill.records);
+      save(LS.drill, drill);
     }
     // nothing saved anywhere yet: start from the people of the piano app
     if (!config.updatedAt && !fileShas[L.routineConfig] && piano.people.length) {
@@ -204,6 +217,9 @@
       piano = Object.assign({}, NO_PIANO);
       pianoIdx = K.pianoIndex([]);
       save(LS.piano, piano);
+      drill = Object.assign({}, NO_DRILL);
+      drillIdx = K.drillIndex([]);
+      save(LS.drill, drill);
     }
     sync = RoutineSync.create(GHStore.create(conn), fileShas);
     if (wasLocal) {
@@ -351,6 +367,21 @@
           ...withNote.map((o) => h('p', {}, [h('b', { text: o }), `：${notes[o]}`])),
         ]));
       }
+    } else if (it.type === 'drill' && st.auto) {
+      const pct = st.goalCount ? Math.min(100, Math.round((st.count / st.goalCount) * 100)) : (st.count ? 100 : 0);
+      ctl.append(
+        h('div', { class: 'pianoval num', text: st.value || '0枚' }, h('small', { text: `目標 ${it.goalCount || 1}枚` })),
+        h('div', { class: 'meter', role: 'img', 'aria-label': `目標の ${pct}%` }, h('i', { style: { width: pct + '%' } })),
+        h('span', { class: 'lim', text: 'おうちドリルの採点記録が自動で入ります' }),
+        h('a', { href: C.drillAppUrl, target: '_blank', rel: 'noopener', text: 'おうちドリルをひらく' }),
+      );
+    } else if (it.type === 'drill') {
+      if (st.value) ctl.append(h('div', { class: 'pianoval num', text: st.value }), h('div', { class: 'sep' }));
+      ctl.append(mark(DONE), mark(FAIL));
+      const why = !p.drillId ? 'おうちドリルの人とつながっていません（設定）'
+        : !connected() ? '保存先につなげると、ドリルの記録が自動で入ります'
+          : 'おうちドリルを使いはじめる前の日です';
+      ctl.append(h('span', { class: 'lim', text: why }));
     } else if (st.auto) {
       const pct = st.goalSec ? Math.min(100, Math.round((st.sec / st.goalSec) * 100)) : (st.sec ? 100 : 0);
       ctl.append(
@@ -379,7 +410,8 @@
     const mk = st.result === FAIL ? '×' : '';
     let v = st.value;
     if (it.type === 'time') v = K.showTime(K.normTime(v));
-    if (st.auto) v = st.sec ? `${Math.floor(st.sec / 60)}分` : '';
+    if (st.auto && it.type === 'piano') v = st.sec ? `${Math.floor(st.sec / 60)}分` : '';
+    if (st.auto && it.type === 'drill') v = st.count ? `${st.count}枚` : '';
     if (st.result === DONE) return v || '○';
     if (st.result === FAIL) return v ? `${mk} ${v}` : mk;
     return v || '';
@@ -502,11 +534,15 @@
       const sum = h('summary', { text: p.name || '（名前なし）' });
       const pianoOpts = [['', 'つなげない']].concat(piano.people.map((x) => [x.id, x.name]));
       if (p.pianoId && !pianoOpts.some((o) => o[0] === p.pianoId)) pianoOpts.push([p.pianoId, p.pianoId]);
+      const drillOpts = [['', 'つなげない']].concat(drill.children.map((x) => [x.id, `${x.name}（小${x.grade}）`]));
+      if (p.drillId && !drillOpts.some((o) => o[0] === p.drillId)) drillOpts.push([p.drillId, p.drillId]);
       const body = h('div', { class: 'pebody' }, [
         h('div', { class: 'row' }, [
           field('名前', h('input', { type: 'text', value: p.name, maxlength: '12', oninput: (e) => { p.name = e.target.value; sum.textContent = p.name || '（名前なし）'; } })),
           field('ピアノれんしゅう記録の人', h('select', { onchange: (e) => { p.pianoId = e.target.value; } },
             pianoOpts.map(([v, t]) => h('option', { value: v, text: t, selected: v === p.pianoId })))),
+          field('おうちドリルの子ども', h('select', { onchange: (e) => { p.drillId = e.target.value; } },
+            drillOpts.map(([v, t]) => h('option', { value: v, text: t, selected: v === p.drillId })))),
         ]),
         h('div', { class: 'swatches', role: 'group', 'aria-label': '色' }, Array.from({ length: C.colors }, (_, i) => h('button', {
           type: 'button', style: { '--c': `var(--p${i})` }, 'aria-pressed': String(p.color === i), 'aria-label': `色 ${i + 1}`,
@@ -537,6 +573,12 @@
       );
     } else if (it.type === 'choice') {
       extra.push(optionsEdit(it));
+    } else if (it.type === 'drill') {
+      extra.push(
+        field('1日の目標（枚）', h('input', { type: 'number', min: '1', max: '20', inputmode: 'numeric', value: String(it.goalCount || 1), oninput: (e) => { it.goalCount = Math.max(1, Number(e.target.value) || 1); } })),
+        field('教科（空ならすべて）', h('select', { onchange: (e) => { it.subject = e.target.value; } },
+          [['', 'すべて'], ['kanji', '漢字'], ['math', '算数']].map(([v, t]) => h('option', { value: v, text: t, selected: v === (it.subject || '') })))),
+      );
     } else {
       extra.push(field('目標（分）', h('input', { type: 'number', min: '0', max: '600', inputmode: 'numeric', value: String(it.goalMin || 0), oninput: (e) => { it.goalMin = Math.max(0, Number(e.target.value) || 0); } })));
     }
@@ -629,7 +671,7 @@
     const used = new Set(draft.people.map((p) => p.color));
     let color = 0;
     while (used.has(color) && color < C.colors - 1) color++;
-    draft.people.push({ id, name: '', color, pianoId: '', items: C.defaultItems.map(K.cleanItem) });
+    draft.people.push({ id, name: '', color, pianoId: '', drillId: '', items: C.defaultItems.map(K.cleanItem) });
     openIds.add(id);
     renderPeopleEdit();
     renderImportWho();

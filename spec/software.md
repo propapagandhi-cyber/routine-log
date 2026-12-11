@@ -55,18 +55,21 @@ UI 層        index.html / app.js      画面・入力・設定
 | `routine/<人ID>/<年>.json` | その人のその年の記録。1日 1行 | 習慣きろく |
 | `piano/settings.json` | ピアノアプリの設定（人・目標・使いはじめた日 `since`） | piano-log |
 | `piano/records-<年>.json` | その年の練習の記録。1回 1行 | piano-log |
+| `drill/settings.json` | おうちドリルの設定（子ども・学年・使いはじめた日 `since`） | HomeDrill |
+| `drill/records-<年>.json` | その年の採点済みプリント記録。1枚 1行 | HomeDrill |
 
-習慣きろくは `piano/` を読むだけ、piano-log は `routine/` に触れない。
+習慣きろくは `piano/`・`drill/` を読むだけ（`drill/images/` 等は読まない）。piano-log・HomeDrill は `routine/` に触れない。
 
 ### 設定（`routine/config.json`）
 
 ```
 { schema: 1, updatedAt: <ms>,
-  people: [ { id, name, color, pianoId, items: [ item… ] } ] }
+  people: [ { id, name, color, pianoId, drillId, items: [ item… ] } ] }
 ```
 
 - `id` … 人の ID。ピアノアプリの人から作ったときは同じ ID（`p1` など）。
 - `pianoId` … ピアノアプリ側の人の ID。空ならピアノを自動集計しない。
+- `drillId` … おうちドリル側の子ども ID。空ならドリルを自動集計しない。
 - `item` は種類ごとに次の形。`id` は人の中で一意。`note` は項目の説明（ルール）で任意。
 
 | type | 意味 | 固有の値 |
@@ -74,6 +77,7 @@ UI 層        index.html / app.js      画面・入力・設定
 | `time` | 時刻を入力し、基準と比べて判定する | `limitW`（平日の基準 `HH:MM`）、`limitH`（休日の基準） |
 | `choice` | 選択肢から選ぶ（選択肢なしなら「できた」だけ） | `options`（文字列の配列）、`optionNotes`（選択肢 → その説明。何を何回するか、など。任意） |
 | `piano` | ピアノアプリの練習時間を自動集計する | `goalMin`（目標の分） |
+| `drill` | おうちドリルの採点済みプリント枚数を自動集計する | `goalCount`（1日の目標枚数、既定 1）、`subject`（教科フィルタ、空なら全教科） |
 
 ### 記録（`routine/<人ID>/<年>.json`）
 
@@ -140,6 +144,21 @@ UI 層        index.html / app.js      画面・入力・設定
   3. 使いはじめた日より前で練習なし・取り込みずみ「5分 ○」→ その記録を表示
   4. `pianoId` が空の人は自動集計しない
   5. 使いはじめた日以降で練習なし・取り込みずみ「10分 ○」→ その記録を表示。練習の記録が入ったら自動に切り替わる
+
+### ドリルの自動集計
+
+- **satisfies**: HomeDrill R-13
+- **モジュール**: `core.js`（`drillIndex`、`drillSince`、`itemState`）
+- **入力**: おうちドリルの記録（`drill/records-<年>.json` の `date`、`childId`、`subject`、`score`、`deleted`）と設定（`drill/settings.json`）の `since`
+- **シーケンス**: 人の `drillId` に一致する記録（`deleted` を除く、`item.subject` 指定時はその教科のみ）の枚数と最高点を日ごとに集計する。
+  - その日に採点記録があるか、その日がおうちドリルを使いはじめた日以降で手動記録がなければ**自動**：
+    枚数が `goalCount`（既定 1）以上で「できた」、届かないまま日付が過ぎたら「失敗」、今日でまだ届いていなければ未入力（途中）。
+  - 値表示は例：`1枚（90点）`（0枚の日は `0枚`）。
+- **Acceptance**:
+  1. 同じ日に 1枚（90点）採点、目標 1枚 → `done`・`1枚（90点）`・自動
+  2. きのう 0枚（開始日以降）→ `fail`、今日 0枚 → 未入力
+  3. `drillId` が空の人は自動集計しない
+  4. `item.subject` を指定すると、その教科のプリントだけを数える
 
 ### 入力（きょう）
 

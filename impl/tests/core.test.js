@@ -162,3 +162,31 @@ test('import: wrong files are refused, entries are bound to the chosen person (A
   }, person, new Date(0));
   assert.deepEqual(auto.entries.map((x) => x.result), ['fail', 'done', '']);
 });
+
+test('drill: graded prints are counted automatically and respect subject filter (v1.5)', () => {
+  const drillItem = { id: 'drill', name: '漢字ドリル', type: 'drill', goalCount: 1, subject: 'kanji' };
+  const anyDrill = { id: 'drillAll', name: 'ドリル', type: 'drill', goalCount: 2, subject: '' };
+  const kid = { id: 'p2', name: 'Kid', color: 1, pianoId: '', drillId: 'p2', items: [drillItem, anyDrill] };
+  const drillRecords = [
+    { id: 'r1', date: '2026-11-16', childId: 'p2', subject: 'kanji', score: 90 },
+    { id: 'r2', date: '2026-11-16', childId: 'p2', subject: 'math', score: 100 },
+    { id: 'r3', date: '2026-11-16', childId: 'p2', subject: 'kanji', score: 70, deleted: true },
+  ];
+  const c = {
+    entries: Core.mergeEntries([], []),
+    piano: Core.pianoIndex([]),
+    since: '',
+    drill: Core.drillIndex(drillRecords),
+    drillSince: Core.drillSince({ since: '2026-11-14' }, drillRecords),
+    today: '2026-11-16',
+  };
+  const s1 = Core.itemState(c, kid, drillItem, '2026-11-16');
+  assert.deepEqual([s1.result, s1.value, s1.auto, s1.count], ['done', '1枚（90点）', true, 1]);
+  const s2 = Core.itemState(c, kid, anyDrill, '2026-11-16');
+  assert.deepEqual([s2.result, s2.value, s2.auto, s2.count], ['done', '2枚（100点）', true, 2]);
+  // yesterday (after drillSince) with 0 prints → fail; today with 0 prints → open
+  assert.equal(Core.itemState(c, kid, drillItem, '2026-11-15').result, 'fail');
+  assert.equal(Core.itemState({ ...c, drill: Core.drillIndex([]) }, kid, drillItem, '2026-11-16').result, '');
+  // unlinked person → never automatic
+  assert.equal(Core.itemState(c, { ...kid, drillId: '' }, drillItem, '2026-11-16').auto, false);
+});

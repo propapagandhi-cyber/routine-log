@@ -77,7 +77,33 @@
     return first;
   }
 
-  /** What to show for one item on one day. `auto` is true when the piano app decides it. */
+  // ---------- drill (records of home-drill) ----------
+  /** Counts graded prints and best score per day and childId (both overall and per subject). */
+  function drillIndex(records) {
+    const m = new Map();
+    const bump = (key, score) => {
+      const cur = m.get(key) || { count: 0, bestScore: 0 };
+      cur.count++;
+      if (score > cur.bestScore) cur.bestScore = score;
+      m.set(key, cur);
+    };
+    for (const r of records || []) {
+      if (!r || r.deleted || !r.date || !r.childId) continue;
+      const sc = Number(r.score) || 0;
+      bump(`${r.date}|${r.childId}`, sc);
+      if (r.subject) bump(`${r.date}|${r.childId}|${r.subject}`, sc);
+    }
+    return m;
+  }
+  /** The first day the drill app was in use: its setting, else its earliest record, else ''. */
+  function drillSince(settings, records) {
+    if (settings && /^\d{4}-\d{2}-\d{2}$/.test(settings.since || '')) return settings.since;
+    let first = '';
+    for (const r of records || []) if (r && !r.deleted && r.date && (!first || r.date < first)) first = r.date;
+    return first;
+  }
+
+  /** What to show for one item on one day. `auto` is true when piano-log or home-drill decides it. */
   function itemState(ctx, person, item, date) {
     const e = ctx.entries.get(entryId(date, person.id, item.id));
     if (item.type === 'piano' && person.pianoId) {
@@ -89,6 +115,22 @@
         if (sec > 0 && sec >= goalSec) result = DONE;
         else if (date < ctx.today) result = FAIL;
         return { result, value: sec > 0 || date <= ctx.today ? fmtDur(sec) : '', auto: true, sec, goalSec };
+      }
+    }
+    if (item.type === 'drill' && person.drillId && ctx.drill) {
+      const key = item.subject ? `${date}|${person.drillId}|${item.subject}` : `${date}|${person.drillId}`;
+      const info = ctx.drill.get(key) || { count: 0, bestScore: 0 };
+      const count = info.count;
+      const dSince = ctx.drillSince || '';
+      if (count > 0 || (dSince && date >= dSince && !(e && e.result))) {
+        const goalCount = Math.max(1, Number(item.goalCount) || 1);
+        let result = '';
+        if (count >= goalCount) result = DONE;
+        else if (date < ctx.today) result = FAIL;
+        const val = count > 0
+          ? `${count}枚（${info.bestScore}点）`
+          : (date <= ctx.today ? '0枚' : '');
+        return { result, value: val, auto: true, sec: 0, goalSec: 0, count, goalCount, bestScore: info.bestScore };
       }
     }
     return { result: (e && e.result) || '', value: (e && e.value) || '', auto: false, sec: 0, goalSec: 0 };
@@ -166,7 +208,7 @@
   // ---------- config ----------
   const clone = (o) => JSON.parse(JSON.stringify(o));
   function cleanItem(it) {
-    const o = { id: String(it.id), name: String(it.name || ''), type: ['time', 'choice', 'piano'].includes(it.type) ? it.type : 'choice', note: String(it.note || '') };
+    const o = { id: String(it.id), name: String(it.name || ''), type: ['time', 'choice', 'piano', 'drill'].includes(it.type) ? it.type : 'choice', note: String(it.note || '') };
     if (o.type === 'time') { o.limitW = normTime(it.limitW); o.limitH = normTime(it.limitH); }
     if (o.type === 'choice') {
       o.options = [...new Set((it.options || []).map((s) => String(s).trim()).filter(Boolean))];
@@ -178,23 +220,27 @@
       }
     }
     if (o.type === 'piano') o.goalMin = Math.max(0, Number(it.goalMin) || 0);
+    if (o.type === 'drill') {
+      o.goalCount = Math.max(1, Number(it.goalCount) || 1);
+      o.subject = String(it.subject || '').trim();
+    }
     return o;
   }
   /** The first config: people from the piano app when it has any, else the defaults. */
   function seedConfig(pianoSettings, defaults) {
     const from = pianoSettings && Array.isArray(pianoSettings.people) && pianoSettings.people.length
-      ? pianoSettings.people.map((p) => ({ id: p.id, name: p.name, color: p.color || 0, pianoId: p.id }))
+      ? pianoSettings.people.map((p) => ({ id: p.id, name: p.name, color: p.color || 0, pianoId: p.id, drillId: '' }))
       : defaults.defaultPeople;
     return {
       updatedAt: 0,
-      people: from.map((p) => ({ id: p.id, name: p.name, color: p.color || 0, pianoId: p.pianoId || '', items: defaults.defaultItems.map(cleanItem) })),
+      people: from.map((p) => ({ id: p.id, name: p.name, color: p.color || 0, pianoId: p.pianoId || '', drillId: p.drillId || '', items: defaults.defaultItems.map(cleanItem) })),
     };
   }
   function normalizeConfig(c) {
     return {
       updatedAt: Number(c.updatedAt) || 0,
       people: (c.people || []).filter((p) => p && p.id).map((p) => ({
-        id: String(p.id), name: String(p.name || ''), color: Number(p.color) || 0, pianoId: String(p.pianoId || ''),
+        id: String(p.id), name: String(p.name || ''), color: Number(p.color) || 0, pianoId: String(p.pianoId || ''), drillId: String(p.drillId || ''),
         items: (p.items || []).filter((it) => it && it.id).map(cleanItem),
       })),
     };
@@ -227,7 +273,7 @@
 
   return {
     DONE, FAIL, pad2, dkey, fromKey, addDays, isOff, daysInMonth, monthKey, weekday, normTime, showTime, fmtDur,
-    entryId, limitFor, judgeTime, pianoIndex, pianoSince, itemState, memoOf, rate, monthSummary, yearSummary, streak,
+    entryId, limitFor, judgeTime, pianoIndex, pianoSince, drillIndex, drillSince, itemState, memoOf, rate, monthSummary, yearSummary, streak,
     dayProgress, quickTimes, makeEntry, mergeEntries, clone, cleanItem, seedConfig, normalizeConfig, newId, readImport,
   };
 });
