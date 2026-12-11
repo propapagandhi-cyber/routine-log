@@ -1,10 +1,11 @@
-/* GHStore — the data repository on GitHub, shared by 習慣きろく (routine-log) and ピアノれんしゅう記録 (piano-log).
- * Keep this file identical in both apps.
+/* GHStore — the data repository on GitHub, shared by 習慣きろく (routine-log), ピアノれんしゅう記録 (piano-log),
+ * and おうちドリル (home-drill). Keep this file identical in all three apps.
  *
  *   GHStore.encodeCode({ owner, repo, token })  → 'KIROKU1:…'   the 接続コード pasted once per device
  *   GHStore.decodeCode(code)                    → { owner, repo, token, branch, api }  (throws StoreError('format'))
- *   GHStore.create(conn, { fetchImpl })         → store with tree() / blob(sha) / read(path) / write(path, text, sha, msg)
- *                                                 / update(path, mutate, msg)
+ *   GHStore.create(conn, { fetchImpl })         → store with tree() / blob(sha) / blobBase64(sha) / read(path)
+ *                                                 / readBase64(path) / write(path, text, sha, msg)
+ *                                                 / writeBase64(path, base64, sha, msg) / update(path, mutate, msg)
  *   GHStore.Layout                              → file names and formats inside the data repository
  *
  * Works in the browser (global GHStore) and in Node (module.exports). No DOM, no storage.
@@ -36,6 +37,7 @@
     const bin = atob(String(b64).replace(/\s/g, ''));
     return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
   }
+  const cleanB64 = (b64) => String(b64 || '').replace(/\s+/g, '');
   const toUrl = (b64) => b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const fromUrl = (s) => { const b = s.replace(/-/g, '+').replace(/_/g, '/'); return b + '='.repeat((4 - (b.length % 4)) % 4); };
 
@@ -112,12 +114,16 @@
         const j = await res.json();
         return (j.tree || []).filter((t) => t.type === 'blob').map((t) => ({ path: t.path, sha: t.sha }));
       },
-      /** The text of a blob named by tree(). */
-      async blob(sha) {
+      /** Raw base64 of a blob named by tree() (binary-safe, e.g. JPEG images). */
+      async blobBase64(sha) {
         const res = await request('GET', `${repo}/git/blobs/${sha}`);
         if (!res.ok) throw classify(res);
         const j = await res.json();
-        return b64ToUtf8(j.content || '');
+        return cleanB64(j.content || '');
+      },
+      /** The text of a blob named by tree(). */
+      async blob(sha) {
+        return b64ToUtf8(await this.blobBase64(sha));
       },
       /** { text, sha } of the file as it is now, or null when it does not exist. */
       async read(path) {
@@ -127,14 +133,26 @@
         const j = await res.json();
         return { text: j.content ? b64ToUtf8(j.content) : await this.blob(j.sha), sha: j.sha };
       },
-      /** Creates (sha null) or replaces the file; StoreError('conflict') when it changed since `sha`. Returns the new sha. */
-      async write(path, text, sha, message) {
-        const body = { message: message || `update ${path}`, content: utf8ToB64(text), branch };
+      /** { base64, sha } of a binary file as it is now, or null when it does not exist. */
+      async readBase64(path) {
+        const res = await request('GET', `${repo}/contents/${enc(path)}?ref=${encodeURIComponent(branch)}`);
+        if (res.status === 404) return null;
+        if (!res.ok) throw classify(res);
+        const j = await res.json();
+        return { base64: j.content ? cleanB64(j.content) : await this.blobBase64(j.sha), sha: j.sha };
+      },
+      /** Creates (sha null) or replaces a binary file from base64; StoreError('conflict') on sha mismatch. Returns the new sha. */
+      async writeBase64(path, base64, sha, message) {
+        const body = { message: message || `update ${path}`, content: cleanB64(base64), branch };
         if (sha) body.sha = sha;
         const res = await request('PUT', `${repo}/contents/${enc(path)}`, body);
         if (!res.ok) throw classify(res);
         const j = await res.json();
         return (j.content && j.content.sha) || null;
+      },
+      /** Creates (sha null) or replaces the file; StoreError('conflict') when it changed since `sha`. Returns the new sha. */
+      async write(path, text, sha, message) {
+        return this.writeBase64(path, utf8ToB64(text), sha, message);
       },
       /** Read → change → write, again from the start when someone else wrote in between.
        *  mutate(text | null) returns { text, value }; resolves { value, sha } (nothing is written when the text is unchanged). */
@@ -155,25 +173,55 @@
   }
 
   // ---------- layout of the data repository ----------
-  //   routine/config.json          people and their items                      (routine-log)
-  //   routine/<person>/<year>.json one person's entries of one year, a line per day
-  //   piano/settings.json          people, goals and options of the piano app  (piano-log)
-  //   piano/records-<year>.json    practice sessions of one year, a line per session
+  //   routine/config.json                people and their items                      (routine-log)
+  //   routine/<person>/<year>.json       one person's entries of one year, a line per day
+  //   piano/settings.json                people, goals and options of the piano app  (piano-log)
+  //   piano/records-<year>.json          practice sessions of one year, a line per session
+  //   drill/settings.json                children and options of the drill app       (home-drill)
+  //   drill/records-<year>.json          graded drills of one year, a line per sheet (read by routine-log too)
+  //   drill/prints-<year>.json           generated prints of one year                (home-drill only)
+  //   drill/progress-<child>.json        spaced-repetition progress per child        (home-drill only)
+  //   drill/custom-problems.json         parent-added custom problems                (home-drill only)
+  //   drill/images/<year>/<id>.jpg       graded sheet JPEG photo                     (home-drill on-demand)
   const SCHEMA = 1;
   const Layout = {
     SCHEMA,
     routineConfig: 'routine/config.json',
     pianoSettings: 'piano/settings.json',
+    drillSettings: 'drill/settings.json',
+    drillCustomProblems: 'drill/custom-problems.json',
     routineYear: (person, year) => `routine/${person}/${year}.json`,
     pianoYear: (year) => `piano/records-${year}.json`,
-    /** → { kind: 'routineConfig' | 'routineYear' | 'pianoSettings' | 'pianoYear', person, year } or null */
+    drillYear: (year) => `drill/records-${year}.json`,
+    drillPrintsYear: (year) => `drill/prints-${year}.json`,
+    drillProgress: (childId) => `drill/progress-${childId}.json`,
+    drillImage: (year, recordId) => `drill/images/${year}/${recordId}.jpg`,
+    /** Used by routine-log: ignores drill prints/progress/images so routine-log stays fast. */
     kindOf(path) {
       if (path === Layout.routineConfig) return { kind: 'routineConfig' };
       if (path === Layout.pianoSettings) return { kind: 'pianoSettings' };
+      if (path === Layout.drillSettings) return { kind: 'drillSettings' };
       let m = /^routine\/([\w-]+)\/(\d{4})\.json$/.exec(path);
       if (m) return { kind: 'routineYear', person: m[1], year: +m[2] };
       m = /^piano\/records-(\d{4})\.json$/.exec(path);
-      return m ? { kind: 'pianoYear', year: +m[1] } : null;
+      if (m) return { kind: 'pianoYear', year: +m[1] };
+      m = /^drill\/records-(\d{4})\.json$/.exec(path);
+      return m ? { kind: 'drillYear', year: +m[1] } : null;
+    },
+    /** Used by home-drill: classifies all drill/ files plus routine/piano people metadata. */
+    drillKindOf(path) {
+      if (path === Layout.drillSettings) return { kind: 'drillSettings' };
+      if (path === Layout.drillCustomProblems) return { kind: 'drillCustomProblems' };
+      if (path === Layout.routineConfig) return { kind: 'routineConfig' };
+      if (path === Layout.pianoSettings) return { kind: 'pianoSettings' };
+      let m = /^drill\/records-(\d{4})\.json$/.exec(path);
+      if (m) return { kind: 'drillYear', year: +m[1] };
+      m = /^drill\/prints-(\d{4})\.json$/.exec(path);
+      if (m) return { kind: 'drillPrintsYear', year: +m[1] };
+      m = /^drill\/progress-([\w-]+)\.json$/.exec(path);
+      if (m) return { kind: 'drillProgress', childId: m[1] };
+      m = /^drill\/images\/(\d{4})\/([\w-]+)\.jpg$/.exec(path);
+      return m ? { kind: 'drillImage', year: +m[1], recordId: m[2] } : null;
     },
     json(text) { try { return JSON.parse(text); } catch (e) { throw new StoreError('format'); } },
     formatJson: (obj) => JSON.stringify(obj, null, 1) + '\n',
@@ -212,6 +260,26 @@
     parsePianoYear(text) {
       const j = Layout.json(text);
       return Array.isArray(j.records) ? j.records.filter((r) => r && r.id && r.date) : [];
+    },
+    /** drill graded records of one year → text, one line each */
+    formatDrillYear(year, records) {
+      const key = (r) => `${r.date} ${r.savedAt || ''} ${r.id}`;
+      const lines = records.slice().sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)).map((r) => JSON.stringify(r));
+      return `{\n"schema": ${SCHEMA},\n"year": ${year},\n"records": [\n${lines.join(',\n')}\n]\n}\n`;
+    },
+    parseDrillYear(text) {
+      const j = Layout.json(text);
+      return Array.isArray(j.records) ? j.records.filter((r) => r && r.id && r.date) : [];
+    },
+    /** drill print sheets of one year → text, one line each */
+    formatDrillPrintsYear(year, prints) {
+      const key = (p) => `${p.date} ${p.createdAt || ''} ${p.id}`;
+      const lines = prints.slice().sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)).map((p) => JSON.stringify(p));
+      return `{\n"schema": ${SCHEMA},\n"year": ${year},\n"prints": [\n${lines.join(',\n')}\n]\n}\n`;
+    },
+    parseDrillPrintsYear(text) {
+      const j = Layout.json(text);
+      return Array.isArray(j.prints) ? j.prints.filter((p) => p && p.id && p.code) : [];
     },
   };
 

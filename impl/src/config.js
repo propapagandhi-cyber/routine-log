@@ -6,8 +6,9 @@
   'use strict';
   const RoutineConfig = {
     appName: '習慣きろく',
-    // the piano practice tracker that shares the data repository
+    // the piano practice tracker and home drill app that share the data repository
     pianoAppUrl: 'https://propapagandhi-cyber.github.io/piano-log/',
+    drillAppUrl: 'https://propapagandhi-cyber.github.io/home-drill/',
     // people created when neither the cloud config nor the piano app has any (ids match piano-log's defaults)
     defaultPeople: [
       { id: 'p1', name: 'おとうさん', color: 0, pianoId: 'p1' },
@@ -22,7 +23,7 @@
       { id: 'english', name: '英語', type: 'choice', options: [], note: '' },
       { id: 'piano', name: 'ピアノ', type: 'piano', goalMin: 10, note: '' },
     ],
-    itemTypes: [['time', '時刻'], ['choice', 'えらぶ'], ['piano', 'ピアノ（自動）']],
+    itemTypes: [['time', '時刻'], ['choice', 'えらぶ'], ['piano', 'ピアノ（自動）'], ['drill', 'ドリル（自動）']],
     colors: 5,            // --p0 … --p4 in index.html
     maxPeople: 8,
     maxItems: 10,

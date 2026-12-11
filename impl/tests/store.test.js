@@ -130,3 +130,15 @@ test('sync: a failed read leaves the remembered state untouched, so the next pul
   assert.equal(await kindOf(c.pull(), 'offline'), 'offline');
   assert.equal((await b.pull()).files.length, 1);
 });
+
+test('sync: drill settings and records are pulled; drill images and progress are ignored (v1.5)', async () => {
+  const gh = createFakeGitHub();
+  const b = device(gh);
+  gh.put('drill/settings.json', L.formatJson({ schema: 1, since: '2026-12-12', children: [{ id: 'p2', name: '長男', grade: 3 }] }));
+  gh.put('drill/records-2026.json', L.formatDrillYear(2026, [{ id: 'r1', date: '2026-12-12', childId: 'p2', subject: 'kanji', score: 90 }]));
+  gh.put('drill/progress-p2.json', '{"items":{}}');
+  gh.put('drill/images/2026/r1.jpg', 'binary-placeholder');
+  const got = await b.pull();
+  assert.deepEqual(got.files.map((f) => f.kind).sort(), ['drillSettings', 'drillYear']);
+  assert.equal(got.files.find((f) => f.kind === 'drillYear').records[0].score, 90);
+});
