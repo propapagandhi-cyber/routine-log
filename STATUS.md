@@ -56,11 +56,19 @@ v1.2（2026-11-16）：
 - 選択肢ごとの説明（`optionNotes`）を設定で書けるようにした。入力画面では、選んだ選択肢の説明と、説明の一覧を出す。
 
 v1.5（2026-12-12、Antigravity が作業した）：
-- 新規アプリ `HomeDrill`（おうちドリル、`../HomeDrill/`）との `Routine-data` 共有・自動集計連携を追加。
+- 新規アプリ `HomeDrill`（おうちドリル、`../HomeDrill/`）との `Routine-data` 共有・自動集計連携を追加（push・配信済み）。
   - `ghstore.js` にバイナリ読み書き（`writeBase64` / `blobBase64` / `readBase64`）および `drill/` レイアウト定義を追加（`kindOf()` は `drill/settings.json` と `drill/records-<年>.json` のみ対象とし、画像や進捗は読まない）。
   - 項目タイプ `drill`（`ドリル（自動）`、目標枚数・任意教科フィルタ）と人設定 `drillId` を追加。
-  - 自動テスト全件合格を確認（未 push、Ken の実機確認・push 指示待ち）。
+
+v1.6（2026-12-15、Antigravity が作業した）：
+- `HomeDrill` v1.5 連携強化（科目表示・子ども向け項目構成・お小遣い合算参照表示）：
+  - `ghstore.js` に `piano/allowance.json`（`pianoAllowance`）・`drill/allowance.json`（`drillAllowance`）と `parseAllowance` / `formatAllowance` を追加し、`../HomeDrill/impl/src/ghstore.js` と完全一致させた。
+  - `core.js` の `drillIndex` / `itemState` を拡張し、`sheets` 合算・実施科目一覧を集計して日画面（例：`1枚（漢字・90点）`、`2枚（漢字・算数）`）および月表セル（`漢字`／`漢・算`）に表示するようにした。教科一覧も `config.js`（`drillSubjects`）に一本化。
+  - `config.js` に大人向け・子ども向け項目プリセット（`itemPresets`）を定義。子どもの初期構成から大人項目（運動・柔軟・英語）を除外して「起床・ピアノ・ドリル」の 3 項目とし、設定画面にも 1 タップの「子ども向け項目にする」ボタンを追加。
+  - 日画面に読み取り専用の「お小遣い（残金）」パネルを追加（ピアノ＋ドリルの合算残金・連続達成週数・各アプリへのリンク。対象外の大人は非表示）。
+  - 自動テスト 22 件全合格、全 JS 構文チェック OK、モックサーバー経由のブラウザ結合検証（コンソールエラー 0 件）を確認（**未 push**、Ken の確認・push 指示待ち）。
   - 注意：`../Sheet-Music/練習記録アプリ/ghstore.js` は未更新（`piano-log` の動作に影響はないが、次に `piano-log` を触るときに揃える）。
+  - 本番確認待ち：push 後、本番の「設定」画面で長男・次男に「子ども向け項目にする」＋ `drillId` 紐づけを適用し、iPad / スマホで表示・お小遣い合算残金を確認。
 
 1. マイクでの計測を、v3.0 の iPad で一度試す。
 2. ほかの端末（iPhone など）に設定用リンクを送ってつなげる。時刻の入力（ホイール）と、ホーム画面に追加したときの動きを見る。

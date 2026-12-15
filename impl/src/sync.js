@@ -18,7 +18,9 @@
   function parse(kind, text) {
     if (kind.kind === 'routineYear') return { entries: L.parseRoutineYear(text, kind.person) };
     if (kind.kind === 'pianoYear') return { records: L.parsePianoYear(text) };
+    if (kind.kind === 'pianoAllowance') return { allowance: L.parseAllowance(text) };
     if (kind.kind === 'drillYear') return { records: L.parseDrillYear(text) };
+    if (kind.kind === 'drillAllowance') return { allowance: L.parseAllowance(text) };
     if (kind.kind === 'routineConfig') return { config: L.json(text) };
     if (kind.kind === 'drillSettings') return { settings: L.json(text) };
     return { settings: L.json(text) };

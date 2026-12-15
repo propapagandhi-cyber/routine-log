@@ -78,20 +78,42 @@
   }
 
   // ---------- drill (records of home-drill) ----------
-  /** Counts graded prints and best score per day and childId (both overall and per subject). */
+  const FALLBACK_SUBJECTS = [
+    { id: 'kanji', name: '漢字', short: '漢' },
+    { id: 'math', name: '算数', short: '算' },
+    { id: 'japanese', name: '国語', short: '国' },
+    { id: 'science', name: '理科', short: '理' },
+    { id: 'social', name: '社会', short: '社' },
+    { id: 'english', name: '英語', short: '英' },
+  ];
+  function subjectMeta(id, list) {
+    const src = (Array.isArray(list) && list.length) ? list : FALLBACK_SUBJECTS;
+    return src.find((s) => s.id === id) || null;
+  }
+  const subjectName = (id, list) => { const s = subjectMeta(id, list); return s ? s.name : String(id || ''); };
+  const subjectShort = (id, list) => { const s = subjectMeta(id, list); return s ? (s.short || s.name.slice(0, 1)) : String(id || '').slice(0, 1); };
+
+  /** Counts sheets (sheets || 1), subjects done, and best score per day and childId (overall and per subject). */
   function drillIndex(records) {
     const m = new Map();
-    const bump = (key, score) => {
-      const cur = m.get(key) || { count: 0, bestScore: 0 };
-      cur.count++;
-      if (score > cur.bestScore) cur.bestScore = score;
+    const bump = (key, sheets, subject, hasScore, score) => {
+      const cur = m.get(key) || { count: 0, bestScore: 0, hasScore: false, subjects: [] };
+      cur.count += sheets;
+      if (subject && !cur.subjects.includes(subject)) cur.subjects.push(subject);
+      if (hasScore) {
+        if (!cur.hasScore || score > cur.bestScore) cur.bestScore = score;
+        cur.hasScore = true;
+      }
       m.set(key, cur);
     };
     for (const r of records || []) {
       if (!r || r.deleted || !r.date || !r.childId) continue;
-      const sc = Number(r.score) || 0;
-      bump(`${r.date}|${r.childId}`, sc);
-      if (r.subject) bump(`${r.date}|${r.childId}|${r.subject}`, sc);
+      const sheets = Math.max(1, Math.round(Number(r.sheets) || 1));
+      const hasScore = r.score !== null && r.score !== undefined && r.score !== '';
+      const sc = hasScore ? (Number(r.score) || 0) : 0;
+      const subj = String(r.subject || '').trim();
+      bump(`${r.date}|${r.childId}`, sheets, subj, hasScore, sc);
+      if (subj) bump(`${r.date}|${r.childId}|${subj}`, sheets, subj, hasScore, sc);
     }
     return m;
   }
@@ -101,6 +123,48 @@
     let first = '';
     for (const r of records || []) if (r && !r.deleted && r.date && (!first || r.date < first)) first = r.date;
     return first;
+  }
+
+  // ---------- read-only allowance summary (piano/allowance.json & drill/allowance.json) ----------
+  function oneAllowance(allow, personId) {
+    if (!allow || !personId) return null;
+    const rules = allow.rules || null;
+    const weeks = allow.weeks || {};
+    const pay = Array.isArray(allow.pay) ? allow.pay : [];
+    const inKids = !!(rules && Array.isArray(rules.kids) && rules.kids.includes(personId));
+    const weekKeys = Object.keys(weeks).sort();
+    let earned = 0, lastWeek = null, hasWeek = false;
+    for (const k of weekKeys) {
+      const e = weeks[k] && weeks[k][personId];
+      if (!e) continue;
+      hasWeek = true;
+      earned += Number(e.yen) || 0;
+      lastWeek = Object.assign({ mon: k }, e);
+    }
+    const myPay = pay.filter((x) => x && x.person === personId);
+    const paid = myPay.reduce((a, x) => a + (Number(x.yen) || 0), 0);
+    if (!inKids && !hasWeek && !myPay.length) return null;
+    return {
+      earned,
+      paid,
+      left: earned - paid,
+      n: lastWeek ? (Number(lastWeek.n) || 0) : 0,
+      lastWeek,
+    };
+  }
+  function allowanceSummary(person, pianoAllow, drillAllow) {
+    if (!person) return { hasAny: false, totalLeft: 0, totalEarned: 0, totalPaid: 0, piano: null, drill: null };
+    const piano = oneAllowance(pianoAllow, person.pianoId);
+    const drill = oneAllowance(drillAllow, person.drillId);
+    const hasAny = !!(piano || drill);
+    return {
+      hasAny,
+      totalLeft: (piano ? piano.left : 0) + (drill ? drill.left : 0),
+      totalEarned: (piano ? piano.earned : 0) + (drill ? drill.earned : 0),
+      totalPaid: (piano ? piano.paid : 0) + (drill ? drill.paid : 0),
+      piano,
+      drill,
+    };
   }
 
   /** What to show for one item on one day. `auto` is true when piano-log or home-drill decides it. */
@@ -119,7 +183,7 @@
     }
     if (item.type === 'drill' && person.drillId && ctx.drill) {
       const key = item.subject ? `${date}|${person.drillId}|${item.subject}` : `${date}|${person.drillId}`;
-      const info = ctx.drill.get(key) || { count: 0, bestScore: 0 };
+      const info = ctx.drill.get(key) || { count: 0, bestScore: 0, hasScore: false, subjects: [] };
       const count = info.count;
       const dSince = ctx.drillSince || '';
       if (count > 0 || (dSince && date >= dSince && !(e && e.result))) {
@@ -127,10 +191,20 @@
         let result = '';
         if (count >= goalCount) result = DONE;
         else if (date < ctx.today) result = FAIL;
-        const val = count > 0
-          ? `${count}枚（${info.bestScore}点）`
-          : (date <= ctx.today ? '0枚' : '');
-        return { result, value: val, auto: true, sec: 0, goalSec: 0, count, goalCount, bestScore: info.bestScore };
+        const subjectNames = info.subjects.map((id) => subjectName(id, ctx.drillSubjects)).filter(Boolean);
+        const subjectShorts = info.subjects.map((id) => subjectShort(id, ctx.drillSubjects)).filter(Boolean);
+        let val = '';
+        if (count > 0) {
+          const detail = [subjectNames.join('・'), info.hasScore ? `${info.bestScore}点` : ''].filter(Boolean).join('・');
+          val = detail ? `${count}枚（${detail}）` : `${count}枚`;
+        } else if (date <= ctx.today) {
+          val = '0枚';
+        }
+        return {
+          result, value: val, auto: true, sec: 0, goalSec: 0,
+          count, goalCount, bestScore: info.bestScore, hasScore: info.hasScore,
+          subjects: info.subjects.slice(), subjectNames, subjectShorts,
+        };
       }
     }
     return { result: (e && e.result) || '', value: (e && e.value) || '', auto: false, sec: 0, goalSec: 0 };
@@ -226,14 +300,25 @@
     }
     return o;
   }
-  /** The first config: people from the piano app when it has any, else the defaults. */
+  /** The first config: people from the piano app when it has any, else the defaults.
+   *  First person gets the adult preset; subsequent people (children) get the child preset (excluding adult-only items). */
   function seedConfig(pianoSettings, defaults) {
+    const presets = (defaults && defaults.itemPresets) || {};
+    const itemsFor = (preset) => (presets[preset] || defaults.defaultItems).map(cleanItem);
     const from = pianoSettings && Array.isArray(pianoSettings.people) && pianoSettings.people.length
-      ? pianoSettings.people.map((p) => ({ id: p.id, name: p.name, color: p.color || 0, pianoId: p.id, drillId: '' }))
+      ? pianoSettings.people.map((p, i) => ({
+        id: p.id, name: p.name, color: p.color || 0, pianoId: p.id,
+        drillId: i > 0 ? p.id : '',
+        preset: i > 0 ? 'child' : 'adult',
+      }))
       : defaults.defaultPeople;
     return {
       updatedAt: 0,
-      people: from.map((p) => ({ id: p.id, name: p.name, color: p.color || 0, pianoId: p.pianoId || '', drillId: p.drillId || '', items: defaults.defaultItems.map(cleanItem) })),
+      people: from.map((p) => ({
+        id: p.id, name: p.name, color: p.color || 0,
+        pianoId: p.pianoId || '', drillId: p.drillId || '',
+        items: itemsFor(p.preset || 'adult'),
+      })),
     };
   }
   function normalizeConfig(c) {
@@ -273,7 +358,7 @@
 
   return {
     DONE, FAIL, pad2, dkey, fromKey, addDays, isOff, daysInMonth, monthKey, weekday, normTime, showTime, fmtDur,
-    entryId, limitFor, judgeTime, pianoIndex, pianoSince, drillIndex, drillSince, itemState, memoOf, rate, monthSummary, yearSummary, streak,
+    entryId, limitFor, judgeTime, pianoIndex, pianoSince, drillIndex, drillSince, subjectName, subjectShort, allowanceSummary, itemState, memoOf, rate, monthSummary, yearSummary, streak,
     dayProgress, quickTimes, makeEntry, mergeEntries, clone, cleanItem, seedConfig, normalizeConfig, newId, readImport,
   };
 });

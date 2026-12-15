@@ -3,7 +3,7 @@
  * All judging and counting is in core.js; all default values are in config.js.
  */
 (() => {
-  const VERSION = '1.0（2026-11-16）';
+  const VERSION = '1.6（2026-12-15）';
   const C = RoutineConfig, K = Core;
   const { DONE, FAIL } = K;
   const $ = (id) => document.getElementById(id);
@@ -31,7 +31,7 @@
   }
 
   // ---------- storage ----------
-  const LS = { config: 'rl.config', entries: 'rl.entries', queue: 'rl.waiting', piano: 'rl.piano', drill: 'rl.drill', conn: 'rl.conn', files: 'rl.files', sel: 'rl.sel' };
+  const LS = { config: 'rl.config', entries: 'rl.entries', queue: 'rl.waiting', piano: 'rl.piano', drill: 'rl.drill', pianoAllow: 'rl.pianoAllow', drillAllow: 'rl.drillAllow', conn: 'rl.conn', files: 'rl.files', sel: 'rl.sel' };
   function load(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked or full */ } }
   const slim = (e) => ({ id: e.id, date: e.date, person: e.person, item: e.item, result: e.result, value: e.value, updatedAt: e.updatedAt });
@@ -45,6 +45,8 @@
   const NO_DRILL = { records: [], since: '', sinceSetting: '', children: [] };
   let drill = Object.assign({}, NO_DRILL, load(LS.drill, null));
   let drillIdx = K.drillIndex(drill.records);
+  let pianoAllow = load(LS.pianoAllow, null);
+  let drillAllow = load(LS.drillAllow, null);
   let selId = load(LS.sel, '');
   // the data repository on GitHub (see ghstore.js / sync.js)
   let conn = load(LS.conn, null);                 // { owner, repo, token, branch, api } from the 接続コード
@@ -61,7 +63,7 @@
   let ym = { y: +today.slice(0, 4), m: +today.slice(5, 7) };
   let year = ym.y;
 
-  const ctx = () => ({ entries, piano: pianoIdx, since: piano.since, drill: drillIdx, drillSince: drill.since, today });
+  const ctx = () => ({ entries, piano: pianoIdx, since: piano.since, drill: drillIdx, drillSince: drill.since, drillSubjects: C.drillSubjects, today });
   const person = () => config.people.find((p) => p.id === selId) || config.people[0];
   const colorOf = (p) => `var(--p${(p.color || 0) % C.colors})`;
   const MEMO = { id: C.memoItem, name: 'メモ' };
@@ -158,7 +160,9 @@
       if (f.kind === 'routineYear') adoptFile(f.person, f.year, f.entries);
       else if (f.kind === 'routineConfig') adoptConfig(f.config);
       else if (f.kind === 'pianoYear') { dropYear(f.year); piano.records = piano.records.concat(f.records); }
+      else if (f.kind === 'pianoAllowance') { pianoAllow = f.allowance || null; save(LS.pianoAllow, pianoAllow); }
       else if (f.kind === 'drillYear') { dropDrillYear(f.year); drill.records = drill.records.concat(f.records); }
+      else if (f.kind === 'drillAllowance') { drillAllow = f.allowance || null; save(LS.drillAllow, drillAllow); }
       else if (f.kind === 'drillSettings') { drill.children = (f.settings && f.settings.children) || []; drill.sinceSetting = (f.settings && f.settings.since) || ''; drillChanged = true; }
       else { piano.people = (f.settings && f.settings.people) || []; piano.sinceSetting = (f.settings && f.settings.since) || ''; pianoChanged = true; }
     }
@@ -166,7 +170,9 @@
       const k = L.kindOf(path);
       if (k && k.kind === 'routineYear') adoptFile(k.person, k.year, []);
       if (k && k.kind === 'pianoYear') dropYear(k.year);
+      if (k && k.kind === 'pianoAllowance') { pianoAllow = null; save(LS.pianoAllow, null); }
       if (k && k.kind === 'drillYear') dropDrillYear(k.year);
+      if (k && k.kind === 'drillAllowance') { drillAllow = null; save(LS.drillAllow, null); }
     }
     if (pianoChanged) {
       piano.since = K.pianoSince({ since: piano.sinceSetting }, piano.records);
@@ -220,6 +226,8 @@
       drill = Object.assign({}, NO_DRILL);
       drillIdx = K.drillIndex([]);
       save(LS.drill, drill);
+      pianoAllow = null; save(LS.pianoAllow, null);
+      drillAllow = null; save(LS.drillAllow, null);
     }
     sync = RoutineSync.create(GHStore.create(conn), fileShas);
     if (wasLocal) {
@@ -293,6 +301,39 @@
   const BADGE = { [DONE]: '○ できた', [FAIL]: '× 失敗' };
   const openNotes = new Set();   // "person/item" whose option notes are unfolded
 
+  const yen = (n) => `${Math.round(n || 0).toLocaleString('ja-JP')}円`;
+
+  function renderAllowance(p) {
+    const el = $('allowCard');
+    const s = K.allowanceSummary(p, pianoAllow, drillAllow);
+    el.hidden = !s.hasAny;
+    if (!s.hasAny) { el.textContent = ''; return; }
+    const boxes = [];
+    if (s.piano) {
+      boxes.push(h('div', { class: 'allow-box' }, [
+        h('span', { class: 'albl', text: 'ピアノ' }),
+        h('span', { class: 'aval num', text: yen(s.piano.left) }),
+        h('span', { class: 'asub num', text: `${s.piano.n ? `${s.piano.n}週連続・` : ''}合計 ${yen(s.piano.earned)}／渡し済み ${yen(s.piano.paid)}` }),
+        h('a', { href: C.pianoAppUrl, target: '_blank', rel: 'noopener', text: 'ピアノ練習記録を開く' }),
+      ]));
+    }
+    if (s.drill) {
+      boxes.push(h('div', { class: 'allow-box' }, [
+        h('span', { class: 'albl', text: 'おうちドリル' }),
+        h('span', { class: 'aval num', text: yen(s.drill.left) }),
+        h('span', { class: 'asub num', text: `${s.drill.n ? `${s.drill.n}週連続・` : ''}合計 ${yen(s.drill.earned)}／渡し済み ${yen(s.drill.paid)}` }),
+        h('a', { href: C.drillAppUrl, target: '_blank', rel: 'noopener', text: 'おうちドリルを開く' }),
+      ]));
+    }
+    el.replaceChildren(
+      h('div', { class: 'allow-head' }, [
+        h('span', { class: 'iname', text: `${p.name} のお小遣い（残金）` }),
+        h('span', { class: 'allow-total num', text: yen(s.totalLeft) }),
+      ]),
+      h('div', { class: 'allow-grid' }, boxes),
+    );
+  }
+
   function renderDay() {
     dirty = false;
     const p = person(), c = ctx();
@@ -303,6 +344,7 @@
     $('dPick').value = date; $('dPick').max = today;
     $('dNext').disabled = date >= today;
     $('dToday').hidden = date === today;
+    renderAllowance(p);
     $('items').replaceChildren(...p.items.map((it) => itemCard(p, it, c)));
     const memo = $('memo');
     memo.value = K.memoOf(c, p, date, MEMO.id);
@@ -411,7 +453,12 @@
     let v = st.value;
     if (it.type === 'time') v = K.showTime(K.normTime(v));
     if (st.auto && it.type === 'piano') v = st.sec ? `${Math.floor(st.sec / 60)}分` : '';
-    if (st.auto && it.type === 'drill') v = st.count ? `${st.count}枚` : '';
+    if (st.auto && it.type === 'drill') {
+      if (!st.count) v = '';
+      else if (st.subjectNames && st.subjectNames.length === 1) v = st.count > 1 ? `${st.subjectNames[0]} ${st.count}枚` : st.subjectNames[0];
+      else if (st.subjectShorts && st.subjectShorts.length > 1) v = st.subjectShorts.join('・');
+      else v = `${st.count}枚`;
+    }
     if (st.result === DONE) return v || '○';
     if (st.result === FAIL) return v ? `${mk} ${v}` : mk;
     return v || '';
@@ -554,6 +601,12 @@
             p.items.push(K.cleanItem({ id: K.newId('i', p.items.map((x) => x.id)), name: '', type: 'choice', options: [] }));
             renderPeopleEdit();
           } }),
+          C.itemPresets && C.itemPresets.child ? h('button', { class: 'btn', type: 'button', text: '子ども向け項目にする', onclick: () => {
+            if (!window.confirm(`「${p.name || 'この人'}」の項目を子ども向け（起床・ピアノ・ドリル）にしますか？（これまでの記録は残ります）`)) return;
+            p.items = C.itemPresets.child.map(K.cleanItem);
+            if (!p.drillId && drill.children.some((c) => c.id === p.id)) p.drillId = p.id;
+            renderPeopleEdit();
+          } }) : null,
           h('button', { class: 'btn danger', type: 'button', text: 'この人を消す', disabled: draft.people.length <= 1, onclick: () => {
             if (!window.confirm(`「${p.name}」を消しますか？（これまでの記録は保存先に残ります）`)) return;
             draft.people.splice(pi, 1); renderPeopleEdit(); renderImportWho();
@@ -574,10 +627,12 @@
     } else if (it.type === 'choice') {
       extra.push(optionsEdit(it));
     } else if (it.type === 'drill') {
+      const subjOpts = [['', 'すべて']].concat((C.drillSubjects || []).map((s) => [s.id, s.name]));
+      if (it.subject && !subjOpts.some((o) => o[0] === it.subject)) subjOpts.push([it.subject, it.subject]);
       extra.push(
         field('1日の目標（枚）', h('input', { type: 'number', min: '1', max: '20', inputmode: 'numeric', value: String(it.goalCount || 1), oninput: (e) => { it.goalCount = Math.max(1, Number(e.target.value) || 1); } })),
         field('教科（空ならすべて）', h('select', { onchange: (e) => { it.subject = e.target.value; } },
-          [['', 'すべて'], ['kanji', '漢字'], ['math', '算数']].map(([v, t]) => h('option', { value: v, text: t, selected: v === (it.subject || '') })))),
+          subjOpts.map(([v, t]) => h('option', { value: v, text: t, selected: v === (it.subject || '') })))),
       );
     } else {
       extra.push(field('目標（分）', h('input', { type: 'number', min: '0', max: '600', inputmode: 'numeric', value: String(it.goalMin || 0), oninput: (e) => { it.goalMin = Math.max(0, Number(e.target.value) || 0); } })));
