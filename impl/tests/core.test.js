@@ -122,10 +122,10 @@ test('config: seeded from the piano people, else from the defaults (child preset
   const c = Core.seedConfig({ people: [{ id: 'p1', name: 'X', color: 3 }, { id: 'p9', name: 'Y', color: 1 }] }, Config);
   assert.deepEqual(c.people.map((p) => [p.id, p.name, p.color, p.pianoId, p.drillId]), [['p1', 'X', 3, 'p1', ''], ['p9', 'Y', 1, 'p9', 'p9']]);
   assert.deepEqual(c.people[0].items.map((i) => i.id), ['wake', 'exercise', 'stretch', 'english', 'piano']);
-  assert.deepEqual(c.people[1].items.map((i) => i.id), ['wake', 'piano', 'drill']);
+  assert.deepEqual(c.people[1].items.map((i) => i.id), ['piano', 'drill']);
   const d = Core.seedConfig(null, Config);
   assert.equal(d.people.length, 3);
-  assert.deepEqual(d.people[1].items.map((i) => i.id), ['wake', 'piano', 'drill']);
+  assert.deepEqual(d.people[1].items.map((i) => i.id), ['piano', 'drill']);
   assert.equal(d.people[1].drillId, 'p2');
   assert.equal(Core.newId('p', ['p1', 'p2', 'p4']), 'p3');
   const n = Core.normalizeConfig({ people: [{ id: 'a', items: [{ id: 'x', type: 'weird', options: [' a ', ''] }, { id: 't', type: 'time', limitW: '6:30' }] }] });
