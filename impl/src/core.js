@@ -186,7 +186,7 @@
       const info = ctx.drill.get(key) || { count: 0, bestScore: 0, hasScore: false, subjects: [] };
       const count = info.count;
       const dSince = ctx.drillSince || '';
-      if (count > 0 || (dSince && date >= dSince && !(e && e.result))) {
+      if (count > 0 || (((dSince && date >= dSince) || (!dSince && date === ctx.today)) && !(e && e.result))) {
         const goalCount = Math.max(1, Number(item.goalCount) || 1);
         let result = '';
         if (count >= goalCount) result = DONE;

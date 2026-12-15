@@ -194,6 +194,9 @@ test('drill: graded and quick-log records are counted with subjects and respect 
   // past day (after drillSince) with 0 prints → fail; today with 0 prints → open
   assert.equal(Core.itemState(c, kid, drillItem, '2026-11-15').result, 'fail');
   assert.equal(Core.itemState({ ...c, drill: Core.drillIndex([]) }, kid, drillItem, '2026-11-17').result, '');
+  // today with drillId linked and empty drillSince is still automatic (never shows manual done/fail buttons)
+  const noSinceToday = Core.itemState({ ...c, drill: Core.drillIndex([]), drillSince: '' }, kid, drillItem, '2026-11-17');
+  assert.deepEqual([noSinceToday.auto, noSinceToday.result, noSinceToday.value], [true, '', '0枚']);
   // unlinked person → never automatic
   assert.equal(Core.itemState(c, { ...kid, drillId: '' }, drillItem, '2026-11-16').auto, false);
 });
