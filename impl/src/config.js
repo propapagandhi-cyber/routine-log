@@ -34,7 +34,6 @@
         { id: 'piano', name: 'ピアノ', type: 'piano', goalMin: 10, note: '' },
       ],
       child: [
-        { id: 'wake', name: '起床', type: 'time', limitW: '06:30', limitH: '07:00', note: '' },
         { id: 'piano', name: 'ピアノ', type: 'piano', goalMin: 10, note: '' },
         { id: 'drill', name: 'ドリル', type: 'drill', goalCount: 1, subject: '', note: '' },
       ],

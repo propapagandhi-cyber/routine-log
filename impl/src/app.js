@@ -3,7 +3,7 @@
  * All judging and counting is in core.js; all default values are in config.js.
  */
 (() => {
-  const VERSION = '1.6（2026-12-15）';
+  const VERSION = '1.7（2026-12-15）';
   const C = RoutineConfig, K = Core;
   const { DONE, FAIL } = K;
   const $ = (id) => document.getElementById(id);
@@ -602,7 +602,7 @@
             renderPeopleEdit();
           } }),
           C.itemPresets && C.itemPresets.child ? h('button', { class: 'btn', type: 'button', text: '子ども向け項目にする', onclick: () => {
-            if (!window.confirm(`「${p.name || 'この人'}」の項目を子ども向け（起床・ピアノ・ドリル）にしますか？（これまでの記録は残ります）`)) return;
+            if (!window.confirm(`「${p.name || 'この人'}」の項目を子ども向け（ピアノ・ドリル）にしますか？（これまでの記録は残ります）`)) return;
             p.items = C.itemPresets.child.map(K.cleanItem);
             if (!p.drillId && drill.children.some((c) => c.id === p.id)) p.drillId = p.id;
             renderPeopleEdit();
