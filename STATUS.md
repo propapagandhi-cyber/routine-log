@@ -72,6 +72,12 @@ v1.6（2026-12-15、Antigravity が作業した）：
 v1.7（2026-12-15、Antigravity が作業した）：
 - Ken の指示により子ども向け項目プリセット（`itemPresets.child`）から「起床」も除外し、**「ピアノ・ドリル」の 2 項目**に変更。
 - 自動テスト 22 件全合格を確認のうえ、Ken の指示で `main` とタグを GitHub へ push（GitHub Pages 配信）。
+
+v1.8（2026-12-15、Antigravity が作業した）：
+- キャッシュ混在対策＆設定同期改善：
+  - `index.html` の全 `<script>` に `?v=1.8` を付与し、`app.js` と `config.js`/`ghstore.js` のバージョン混在によるキャッシュ不具合を解消。
+  - 起動時の `fileShas` 自己修復（アップグレード直後に未取得の `drill/settings.json` や `allowance.json` を確実に再取得）と、設定ダイアログを開いた際の即時 `refreshCloud(true)`、未連携時の案内文言を追加。
+  - 自動テスト 22 件全合格を確認し、`main` とタグ `v1.8` を GitHub へ push 済み。
 - 本番確認待ち：配信後、本番の「設定」画面で長男・次男に「子ども向け項目にする」＋ `drillId` 紐づけを適用し、iPad / スマホで表示・お小遣い合算残金を確認。
 
 1. マイクでの計測を、v3.0 の iPad で一度試す。

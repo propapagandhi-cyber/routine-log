@@ -3,7 +3,7 @@
  * All judging and counting is in core.js; all default values are in config.js.
  */
 (() => {
-  const VERSION = '1.7（2026-12-15）';
+  const VERSION = '1.8（2026-12-15）';
   const C = RoutineConfig, K = Core;
   const { DONE, FAIL } = K;
   const $ = (id) => document.getElementById(id);
@@ -51,6 +51,10 @@
   // the data repository on GitHub (see ghstore.js / sync.js)
   let conn = load(LS.conn, null);                 // { owner, repo, token, branch, api } from the 接続コード
   const fileShas = load(LS.files, {});            // what this device has already read: path → sha
+  // self-heal shas after upgrading across versions if cached metadata is missing
+  if (fileShas[GHStore.Layout.drillSettings] && !drill.children.length) delete fileShas[GHStore.Layout.drillSettings];
+  if (fileShas[GHStore.Layout.pianoAllowance] && !pianoAllow) delete fileShas[GHStore.Layout.pianoAllowance];
+  if (fileShas[GHStore.Layout.drillAllowance] && !drillAllow) delete fileShas[GHStore.Layout.drillAllowance];
   const q0 = load(LS.queue, null) || {};
   const waiting = new Map((q0.entries || []).map((e) => [e.id, e]));   // entries not yet in the repository
   let configDirty = !!q0.config;
@@ -581,7 +585,8 @@
       const sum = h('summary', { text: p.name || '（名前なし）' });
       const pianoOpts = [['', 'つなげない']].concat(piano.people.map((x) => [x.id, x.name]));
       if (p.pianoId && !pianoOpts.some((o) => o[0] === p.pianoId)) pianoOpts.push([p.pianoId, p.pianoId]);
-      const drillOpts = [['', 'つなげない']].concat(drill.children.map((x) => [x.id, `${x.name}（小${x.grade}）`]));
+      const drillEmptyLbl = drill.children.length ? 'つなげない' : 'つなげない（先におうちドリル側を接続・保存）';
+      const drillOpts = [['', drillEmptyLbl]].concat(drill.children.map((x) => [x.id, `${x.name}（小${x.grade}）`]));
       if (p.drillId && !drillOpts.some((o) => o[0] === p.drillId)) drillOpts.push([p.drillId, p.drillId]);
       const body = h('div', { class: 'pebody' }, [
         h('div', { class: 'row' }, [
@@ -702,6 +707,7 @@
     importObj = null;
     $('ver').textContent = `習慣きろく ${VERSION}`;
     dlg.showModal();
+    if (connected()) refreshCloud(true);
   }
   function closeSettings() {
     draft.people.forEach((p, i) => {
