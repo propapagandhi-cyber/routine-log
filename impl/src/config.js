@@ -9,13 +9,37 @@
     // the piano practice tracker and home drill app that share the data repository
     pianoAppUrl: 'https://propapagandhi-cyber.github.io/piano-log/',
     drillAppUrl: 'https://propapagandhi-cyber.github.io/home-drill/',
+    // subjects shared with HomeDrill (order matches HomeDrill/impl/src/config.js)
+    drillSubjects: [
+      { id: 'kanji', name: '漢字', short: '漢' },
+      { id: 'math', name: '算数', short: '算' },
+      { id: 'japanese', name: '国語', short: '国' },
+      { id: 'science', name: '理科', short: '理' },
+      { id: 'social', name: '社会', short: '社' },
+      { id: 'english', name: '英語', short: '英' },
+    ],
     // people created when neither the cloud config nor the piano app has any (ids match piano-log's defaults)
     defaultPeople: [
-      { id: 'p1', name: 'おとうさん', color: 0, pianoId: 'p1' },
-      { id: 'p2', name: '長男', color: 1, pianoId: 'p2' },
-      { id: 'p3', name: '次男', color: 2, pianoId: 'p3' },
+      { id: 'p1', name: 'おとうさん', color: 0, pianoId: 'p1', drillId: '', preset: 'adult' },
+      { id: 'p2', name: '長男', color: 1, pianoId: 'p2', drillId: 'p2', preset: 'child' },
+      { id: 'p3', name: '次男', color: 2, pianoId: 'p3', drillId: 'p3', preset: 'child' },
     ],
-    // items every new person starts with
+    // preset item sets (adult vs child: children exclude adult-only exercise/stretch/english)
+    itemPresets: {
+      adult: [
+        { id: 'wake', name: '起床', type: 'time', limitW: '06:30', limitH: '07:00', note: '' },
+        { id: 'exercise', name: '運動', type: 'choice', options: [], note: '' },
+        { id: 'stretch', name: '柔軟', type: 'choice', options: [], note: '' },
+        { id: 'english', name: '英語', type: 'choice', options: [], note: '' },
+        { id: 'piano', name: 'ピアノ', type: 'piano', goalMin: 10, note: '' },
+      ],
+      child: [
+        { id: 'wake', name: '起床', type: 'time', limitW: '06:30', limitH: '07:00', note: '' },
+        { id: 'piano', name: 'ピアノ', type: 'piano', goalMin: 10, note: '' },
+        { id: 'drill', name: 'ドリル', type: 'drill', goalCount: 1, subject: '', note: '' },
+      ],
+    },
+    // items every new person starts with by default
     defaultItems: [
       { id: 'wake', name: '起床', type: 'time', limitW: '06:30', limitH: '07:00', note: '' },
       { id: 'exercise', name: '運動', type: 'choice', options: [], note: '' },

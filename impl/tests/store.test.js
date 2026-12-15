@@ -131,14 +131,18 @@ test('sync: a failed read leaves the remembered state untouched, so the next pul
   assert.equal((await b.pull()).files.length, 1);
 });
 
-test('sync: drill settings and records are pulled; drill images and progress are ignored (v1.5)', async () => {
+test('sync: drill settings, records and allowances are pulled; drill images and progress are ignored (v1.5-v1.6)', async () => {
   const gh = createFakeGitHub();
   const b = device(gh);
   gh.put('drill/settings.json', L.formatJson({ schema: 1, since: '2026-12-12', children: [{ id: 'p2', name: '長男', grade: 3 }] }));
   gh.put('drill/records-2026.json', L.formatDrillYear(2026, [{ id: 'r1', date: '2026-12-12', childId: 'p2', subject: 'kanji', score: 90 }]));
+  gh.put('drill/allowance.json', L.formatAllowance({ rules: { kids: ['p2'], start: '2026-12-07', yen: [100] }, weeks: { '2026-12-07': { p2: { ok: true, n: 1, yen: 100 } } }, pay: [] }));
+  gh.put('piano/allowance.json', L.formatAllowance({ rules: { kids: ['p2'], start: '2026-12-07', yen: [100] }, weeks: { '2026-12-07': { p2: { ok: true, n: 1, yen: 100 } } }, pay: [] }));
   gh.put('drill/progress-p2.json', '{"items":{}}');
   gh.put('drill/images/2026/r1.jpg', 'binary-placeholder');
   const got = await b.pull();
-  assert.deepEqual(got.files.map((f) => f.kind).sort(), ['drillSettings', 'drillYear']);
+  assert.deepEqual(got.files.map((f) => f.kind).sort(), ['drillAllowance', 'drillSettings', 'drillYear', 'pianoAllowance']);
   assert.equal(got.files.find((f) => f.kind === 'drillYear').records[0].score, 90);
+  assert.equal(got.files.find((f) => f.kind === 'drillAllowance').allowance.weeks['2026-12-07'].p2.yen, 100);
+  assert.equal(got.files.find((f) => f.kind === 'pianoAllowance').allowance.weeks['2026-12-07'].p2.yen, 100);
 });

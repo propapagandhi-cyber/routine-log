@@ -118,12 +118,15 @@ test('quick times: the most used lately, in time order', () => {
   assert.deepEqual(Core.quickTimes(ctxOf({ entries }), person, wake, 60, 3), ['05:30', '06:00', '06:30']);
 });
 
-test('config: seeded from the piano people, else from the defaults', () => {
+test('config: seeded from the piano people, else from the defaults (child preset excludes adult items)', () => {
   const c = Core.seedConfig({ people: [{ id: 'p1', name: 'X', color: 3 }, { id: 'p9', name: 'Y', color: 1 }] }, Config);
-  assert.deepEqual(c.people.map((p) => [p.id, p.name, p.color, p.pianoId]), [['p1', 'X', 3, 'p1'], ['p9', 'Y', 1, 'p9']]);
+  assert.deepEqual(c.people.map((p) => [p.id, p.name, p.color, p.pianoId, p.drillId]), [['p1', 'X', 3, 'p1', ''], ['p9', 'Y', 1, 'p9', 'p9']]);
   assert.deepEqual(c.people[0].items.map((i) => i.id), ['wake', 'exercise', 'stretch', 'english', 'piano']);
+  assert.deepEqual(c.people[1].items.map((i) => i.id), ['wake', 'piano', 'drill']);
   const d = Core.seedConfig(null, Config);
   assert.equal(d.people.length, 3);
+  assert.deepEqual(d.people[1].items.map((i) => i.id), ['wake', 'piano', 'drill']);
+  assert.equal(d.people[1].drillId, 'p2');
   assert.equal(Core.newId('p', ['p1', 'p2', 'p4']), 'p3');
   const n = Core.normalizeConfig({ people: [{ id: 'a', items: [{ id: 'x', type: 'weird', options: [' a ', ''] }, { id: 't', type: 'time', limitW: '6:30' }] }] });
   assert.deepEqual(n.people[0].items[0], { id: 'x', name: '', type: 'choice', note: '', options: ['a'], optionNotes: {} });
@@ -163,14 +166,15 @@ test('import: wrong files are refused, entries are bound to the chosen person (A
   assert.deepEqual(auto.entries.map((x) => x.result), ['fail', 'done', '']);
 });
 
-test('drill: graded prints are counted automatically and respect subject filter (v1.5)', () => {
+test('drill: graded and quick-log records are counted with subjects and respect subject filter (v1.5-v1.6)', () => {
   const drillItem = { id: 'drill', name: '漢字ドリル', type: 'drill', goalCount: 1, subject: 'kanji' };
   const anyDrill = { id: 'drillAll', name: 'ドリル', type: 'drill', goalCount: 2, subject: '' };
   const kid = { id: 'p2', name: 'Kid', color: 1, pianoId: '', drillId: 'p2', items: [drillItem, anyDrill] };
   const drillRecords = [
     { id: 'r1', date: '2026-11-16', childId: 'p2', subject: 'kanji', score: 90 },
-    { id: 'r2', date: '2026-11-16', childId: 'p2', subject: 'math', score: 100 },
+    { id: 'r2', date: '2026-11-16', childId: 'p2', subject: 'math', mode: 'quick', sheets: 2, score: null },
     { id: 'r3', date: '2026-11-16', childId: 'p2', subject: 'kanji', score: 70, deleted: true },
+    { id: 'r4', date: '2026-11-17', childId: 'p2', subject: 'kanji', mode: 'quick', sheets: 1, score: null },
   ];
   const c = {
     entries: Core.mergeEntries([], []),
@@ -178,15 +182,40 @@ test('drill: graded prints are counted automatically and respect subject filter 
     since: '',
     drill: Core.drillIndex(drillRecords),
     drillSince: Core.drillSince({ since: '2026-11-14' }, drillRecords),
-    today: '2026-11-16',
+    drillSubjects: Config.drillSubjects,
+    today: '2026-11-17',
   };
   const s1 = Core.itemState(c, kid, drillItem, '2026-11-16');
-  assert.deepEqual([s1.result, s1.value, s1.auto, s1.count], ['done', '1枚（90点）', true, 1]);
+  assert.deepEqual([s1.result, s1.value, s1.auto, s1.count, s1.subjects], ['done', '1枚（漢字・90点）', true, 1, ['kanji']]);
   const s2 = Core.itemState(c, kid, anyDrill, '2026-11-16');
-  assert.deepEqual([s2.result, s2.value, s2.auto, s2.count], ['done', '2枚（100点）', true, 2]);
-  // yesterday (after drillSince) with 0 prints → fail; today with 0 prints → open
+  assert.deepEqual([s2.result, s2.value, s2.auto, s2.count, s2.subjectNames, s2.subjectShorts], ['done', '3枚（漢字・算数・90点）', true, 3, ['漢字', '算数'], ['漢', '算']]);
+  const sQuick = Core.itemState(c, kid, drillItem, '2026-11-17');
+  assert.deepEqual([sQuick.result, sQuick.value, sQuick.hasScore], ['done', '1枚（漢字）', false]);
+  // past day (after drillSince) with 0 prints → fail; today with 0 prints → open
   assert.equal(Core.itemState(c, kid, drillItem, '2026-11-15').result, 'fail');
-  assert.equal(Core.itemState({ ...c, drill: Core.drillIndex([]) }, kid, drillItem, '2026-11-16').result, '');
+  assert.equal(Core.itemState({ ...c, drill: Core.drillIndex([]) }, kid, drillItem, '2026-11-17').result, '');
   // unlinked person → never automatic
   assert.equal(Core.itemState(c, { ...kid, drillId: '' }, drillItem, '2026-11-16').auto, false);
+});
+
+test('allowanceSummary: reads combined piano + drill balances for children and hides for adults (v1.6)', () => {
+  const adult = { id: 'p1', name: 'おとうさん', pianoId: 'p1', drillId: '' };
+  const kid = { id: 'p2', name: '長男', pianoId: 'p2', drillId: 'p2' };
+  const pianoAllow = {
+    rules: { kids: ['p2'], start: '2026-12-07', yen: [100, 200] },
+    weeks: { '2026-12-07': { p2: { ok: true, n: 1, yen: 100 } }, '2026-12-14': { p2: { ok: true, n: 2, yen: 200 } } },
+    pay: [{ id: 'pay1', date: '2026-12-15', person: 'p2', yen: 100 }],
+  };
+  const drillAllow = {
+    rules: { kids: ['p2'], start: '2026-12-07', yen: [100, 200] },
+    weeks: { '2026-12-07': { p2: { ok: true, n: 1, yen: 100 } } },
+    pay: [],
+  };
+  assert.equal(Core.allowanceSummary(adult, pianoAllow, drillAllow).hasAny, false);
+  const sum = Core.allowanceSummary(kid, pianoAllow, drillAllow);
+  assert.equal(sum.hasAny, true);
+  assert.equal(sum.piano.left, 200);
+  assert.equal(sum.piano.n, 2);
+  assert.equal(sum.drill.left, 100);
+  assert.equal(sum.totalLeft, 300);
 });

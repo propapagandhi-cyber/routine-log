@@ -1,7 +1,7 @@
 ---
 title: Software Spec
 status: draft           # draft | confirmed | baselined
-updated: 2026-11-16
+updated: 2026-12-15
 owner: Ken
 ---
 
@@ -55,8 +55,10 @@ UI 層        index.html / app.js      画面・入力・設定
 | `routine/<人ID>/<年>.json` | その人のその年の記録。1日 1行 | 習慣きろく |
 | `piano/settings.json` | ピアノアプリの設定（人・目標・使いはじめた日 `since`） | piano-log |
 | `piano/records-<年>.json` | その年の練習の記録。1回 1行 | piano-log |
-| `drill/settings.json` | おうちドリルの設定（子ども・学年・使いはじめた日 `since`） | HomeDrill |
-| `drill/records-<年>.json` | その年の採点済みプリント記録。1枚 1行 | HomeDrill |
+| `piano/allowance.json` | ピアノのお小遣い（ルール・確定済み週・支払い履歴） | piano-log |
+| `drill/settings.json` | おうちドリルの設定（子ども・学年・目標・使いはじめた日 `since`） | HomeDrill |
+| `drill/records-<年>.json` | その年の採点済みプリント・かんたん記録。1件 1行 | HomeDrill |
+| `drill/allowance.json` | おうちドリルのお小遣い（ルール・確定済み週・支払い履歴） | HomeDrill |
 
 習慣きろくは `piano/`・`drill/` を読むだけ（`drill/images/` 等は読まない）。piano-log・HomeDrill は `routine/` に触れない。
 
@@ -149,16 +151,38 @@ UI 層        index.html / app.js      画面・入力・設定
 
 - **satisfies**: HomeDrill R-13
 - **モジュール**: `core.js`（`drillIndex`、`drillSince`、`itemState`）
-- **入力**: おうちドリルの記録（`drill/records-<年>.json` の `date`、`childId`、`subject`、`score`、`deleted`）と設定（`drill/settings.json`）の `since`
-- **シーケンス**: 人の `drillId` に一致する記録（`deleted` を除く、`item.subject` 指定時はその教科のみ）の枚数と最高点を日ごとに集計する。
-  - その日に採点記録があるか、その日がおうちドリルを使いはじめた日以降で手動記録がなければ**自動**：
+- **入力**: おうちドリルの記録（`drill/records-<年>.json` の `date`、`childId`、`subject`、`sheets`、`score`、`deleted`）と設定（`drill/settings.json`）の `since`、教科マスタ（`config.js` の `drillSubjects`）
+- **シーケンス**: 人の `drillId` に一致する記録（`deleted` を除く、`item.subject` 指定時はその教科のみ）について、枚数（`sheets || 1` の合計）、実施科目一覧（重複除去・出現順）、最高点（点数がある記録のみ）を日ごとに集計する。
+  - その日に記録があるか、その日がおうちドリルを使いはじめた日以降で手動記録がなければ**自動**：
     枚数が `goalCount`（既定 1）以上で「できた」、届かないまま日付が過ぎたら「失敗」、今日でまだ届いていなければ未入力（途中）。
-  - 値表示は例：`1枚（90点）`（0枚の日は `0枚`）。
+  - 値表示には実施科目を含める：例 `1枚（漢字・90点）`、`2枚（漢字・算数・100点）`、点数なしのかんたん記録は `1枚（漢字）`、0 枚の日は `0枚`。
+  - 月画面の表セルには実施した科目名（1 科目なら `漢字` または `漢字 2枚`、複数科目なら短縮名 `漢・算`）を表示し、何の科目をやったか一覧で振り返れるようにする。
 - **Acceptance**:
-  1. 同じ日に 1枚（90点）採点、目標 1枚 → `done`・`1枚（90点）`・自動
-  2. きのう 0枚（開始日以降）→ `fail`、今日 0枚 → 未入力
-  3. `drillId` が空の人は自動集計しない
-  4. `item.subject` を指定すると、その教科のプリントだけを数える
+  1. 同じ日に 1 枚（漢字・90点）採点、目標 1 枚 → `done`・`1枚（漢字・90点）`・自動・`subjects: ['kanji']`
+  2. 同じ日に漢字 1 枚（90点）と算数 2 枚（点数なし・`sheets: 2`）→ `done`・合計 3 枚・`3枚（漢字・算数・90点）`
+  3. きのう 0 枚（開始日以降）→ `fail`、今日 0 枚 → 未入力
+  4. `drillId` が空の人は自動集計しない
+  5. `item.subject` を指定すると、その教科の記録だけを数える
+
+### 子ども向け項目構成（プリセット）
+
+- **satisfies**: R-7
+- **モジュール**: `config.js`（`itemPresets`、`defaultPeople`）、`core.js`（`seedConfig`）、`app.js`（設定画面）
+- **シーケンス**: `config.js` に大人向け（起床・運動・柔軟・英語・ピアノ）と子ども向け（起床・ピアノ・ドリル）の初期項目セットを定義する。初期人生成時（`seedConfig`）は子ども（既定の 2 人目以降、`preset: 'child'`）には運動・柔軟・英語を含めず、起床・ピアノ・ドリルを割り当てる。設定画面でも各人に対して 1 タップで「子ども向け項目にする」を適用できる。
+- **Acceptance**:
+  1. `seedConfig` で初期生成した 1 人目（大人）は 5 項目、2 人目以降（子ども）は `['wake', 'piano', 'drill']` の 3 項目かつ `drillId` 付きになる
+  2. 設定画面でプリセットを適用しても、他人の項目は変わらず、コードに人名を固定しない
+
+### お小遣いサマリー表示（読み取り専用）
+
+- **satisfies**: HomeDrill R-13
+- **モジュール**: `core.js`（`allowanceSummary`）、`sync.js`、`app.js`
+- **入力**: `piano/allowance.json`・`drill/allowance.json`（いずれも読み取り専用）
+- **シーケンス**: 選択中の人がピアノまたはドリルのお小遣い対象（`rules.kids` に含まれるか、確定週または支払い履歴がある）であれば、日画面に「お小遣い（残金）」パネルを表示し、合計残金・ピアノ残金（連続達成週数）・ドリル残金（連続達成週数）と各アプリへのリンクを出す。対象でない人（大人）には表示しない。
+- **Acceptance**:
+  1. ピアノ残金 300 円・ドリル残金 200 円の子ども → `hasAny: true`, `totalLeft: 500`, `piano.left: 300`, `drill.left: 200`
+  2. お小遣い対象外の人（大人）→ `hasAny: false`（パネル非表示）
+  3. `Routine` は `piano/allowance.json`・`drill/allowance.json` に書き込まない
 
 ### 入力（きょう）
 
