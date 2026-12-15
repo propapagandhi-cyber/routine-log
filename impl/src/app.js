@@ -3,7 +3,7 @@
  * All judging and counting is in core.js; all default values are in config.js.
  */
 (() => {
-  const VERSION = '1.9（2026-12-15）';
+  const VERSION = '1.10（2026-12-15）';
   const C = RoutineConfig, K = Core;
   const { DONE, FAIL } = K;
   const $ = (id) => document.getElementById(id);
@@ -39,10 +39,10 @@
   const stored = load(LS.config, null);
   let config = stored ? K.normalizeConfig(stored) : K.seedConfig(null, C);
   let entries = K.mergeEntries(load(LS.entries, []), []);
-  const NO_PIANO = { records: [], since: '', sinceSetting: '', people: [] };
+  const NO_PIANO = { records: [], since: '', sinceSetting: '', people: [], lessons: [], sick: {} };
   let piano = Object.assign({}, NO_PIANO, load(LS.piano, null));
   let pianoIdx = K.pianoIndex(piano.records);
-  const NO_DRILL = { records: [], since: '', sinceSetting: '', children: [] };
+  const NO_DRILL = { records: [], since: '', sinceSetting: '', children: [], sick: {} };
   let drill = Object.assign({}, NO_DRILL, load(LS.drill, null));
   let drillIdx = K.drillIndex(drill.records);
   let pianoAllow = load(LS.pianoAllow, null);
@@ -52,7 +52,8 @@
   let conn = load(LS.conn, null);                 // { owner, repo, token, branch, api } from the 接続コード
   const fileShas = load(LS.files, {});            // what this device has already read: path → sha
   // self-heal shas after upgrading across versions if cached metadata is missing
-  if (fileShas[GHStore.Layout.drillSettings] && !drill.children.length) delete fileShas[GHStore.Layout.drillSettings];
+  if (fileShas[GHStore.Layout.pianoSettings] && (!piano.people.length || !Array.isArray(piano.lessons) || !piano.sick)) delete fileShas[GHStore.Layout.pianoSettings];
+  if (fileShas[GHStore.Layout.drillSettings] && (!drill.children.length || !drill.sick)) delete fileShas[GHStore.Layout.drillSettings];
   if (fileShas[GHStore.Layout.pianoAllowance] && !pianoAllow) delete fileShas[GHStore.Layout.pianoAllowance];
   if (fileShas[GHStore.Layout.drillAllowance] && !drillAllow) delete fileShas[GHStore.Layout.drillAllowance];
   const q0 = load(LS.queue, null) || {};
@@ -67,7 +68,18 @@
   let ym = { y: +today.slice(0, 4), m: +today.slice(5, 7) };
   let year = ym.y;
 
-  const ctx = () => ({ entries, piano: pianoIdx, since: piano.since, drill: drillIdx, drillSince: drill.since, drillSubjects: C.drillSubjects, today });
+  const ctx = () => ({
+    entries,
+    piano: pianoIdx,
+    since: piano.since,
+    pianoSettings: { people: piano.people || [], lessons: piano.lessons || [], sick: piano.sick || {} },
+    drill: drillIdx,
+    drillSince: drill.since,
+    drillSettings: { children: drill.children || [], sick: drill.sick || {} },
+    usePianoSick: drillAllow && drillAllow.rules ? drillAllow.rules.usePianoSick !== false : true,
+    drillSubjects: C.drillSubjects,
+    today,
+  });
   const person = () => config.people.find((p) => p.id === selId) || config.people[0];
   const colorOf = (p) => `var(--p${(p.color || 0) % C.colors})`;
   const MEMO = { id: C.memoItem, name: 'メモ' };
@@ -167,8 +179,8 @@
       else if (f.kind === 'pianoAllowance') { pianoAllow = f.allowance || null; save(LS.pianoAllow, pianoAllow); }
       else if (f.kind === 'drillYear') { dropDrillYear(f.year); drill.records = drill.records.concat(f.records); }
       else if (f.kind === 'drillAllowance') { drillAllow = f.allowance || null; save(LS.drillAllow, drillAllow); }
-      else if (f.kind === 'drillSettings') { drill.children = (f.settings && f.settings.children) || []; drill.sinceSetting = (f.settings && f.settings.since) || ''; drillChanged = true; }
-      else { piano.people = (f.settings && f.settings.people) || []; piano.sinceSetting = (f.settings && f.settings.since) || ''; pianoChanged = true; }
+      else if (f.kind === 'drillSettings') { drill.children = (f.settings && f.settings.children) || []; drill.sinceSetting = (f.settings && f.settings.since) || ''; drill.sick = (f.settings && f.settings.sick) || {}; drillChanged = true; }
+      else { piano.people = (f.settings && f.settings.people) || []; piano.sinceSetting = (f.settings && f.settings.since) || ''; piano.lessons = (f.settings && f.settings.lessons) || []; piano.sick = (f.settings && f.settings.sick) || {}; pianoChanged = true; }
     }
     for (const path of got.removed) {
       const k = L.kindOf(path);
@@ -362,7 +374,7 @@
     const paint = (s) => {
       card.className = `panel item ${s.result}`;
       badge.className = `badge ${s.result}`;
-      badge.textContent = BADGE[s.result] || (s.auto && date === today ? 'まだ' : '未入力');
+      badge.textContent = BADGE[s.result] || (s.sick ? 'お休み' : (s.auto && date === today ? 'まだ' : '未入力'));
     };
     paint(st);
     const chip = (text, pressed, onclick, cls) => h('button', { class: `chip ${cls || ''}`, type: 'button', 'aria-pressed': String(!!pressed), text, onclick });
@@ -414,11 +426,12 @@
         ]));
       }
     } else if (it.type === 'drill' && st.auto) {
-      const pct = st.goalCount ? Math.min(100, Math.round((st.count / st.goalCount) * 100)) : (st.count ? 100 : 0);
+      const pct = st.sick ? 100 : (st.goalCount ? Math.min(100, Math.round((st.count / st.goalCount) * 100)) : (st.count ? 100 : 0));
+      const goalLbl = st.sick ? '体調不良でお休み' : `目標 ${st.goalCount}枚`;
       ctl.append(
-        h('div', { class: 'pianoval num', text: st.value || '0枚' }, h('small', { text: `目標 ${it.goalCount || 1}枚` })),
-        h('div', { class: 'meter', role: 'img', 'aria-label': `目標の ${pct}%` }, h('i', { style: { width: pct + '%' } })),
-        h('span', { class: 'lim', text: 'おうちドリルの採点記録が自動で入ります' }),
+        h('div', { class: 'pianoval num', text: st.value || '0枚' }, h('small', { text: goalLbl })),
+        st.sick ? null : h('div', { class: 'meter', role: 'img', 'aria-label': `目標の ${pct}%` }, h('i', { style: { width: pct + '%' } })),
+        h('span', { class: 'lim', text: 'おうちドリルの記録・目標が自動で入ります' }),
         h('a', { href: C.drillAppUrl, target: '_blank', rel: 'noopener', text: 'おうちドリルをひらく' }),
       );
     } else if (it.type === 'drill') {
@@ -435,11 +448,13 @@
         h('a', { href: C.drillAppUrl, target: '_blank', rel: 'noopener', text: 'おうちドリルをひらく' }),
       );
     } else if (st.auto) {
-      const pct = st.goalSec ? Math.min(100, Math.round((st.sec / st.goalSec) * 100)) : (st.sec ? 100 : 0);
+      const goalMin = Math.round((st.goalSec || 0) / 60);
+      const pct = st.sick ? 100 : (st.goalSec ? Math.min(100, Math.round((st.sec / st.goalSec) * 100)) : (st.sec ? 100 : 0));
+      const goalLbl = st.sick ? '体調不良でお休み' : `目標 ${goalMin}分${st.lesson ? '（レッスン日）' : ''}`;
       ctl.append(
-        h('div', { class: 'pianoval num', text: st.value || '0分' }, h('small', { text: `目標 ${it.goalMin || 0}分` })),
-        h('div', { class: 'meter', role: 'img', 'aria-label': `目標の ${pct}%` }, h('i', { style: { width: pct + '%' } })),
-        h('span', { class: 'lim', text: 'ピアノれんしゅう記録の時間が自動で入ります' }),
+        h('div', { class: 'pianoval num', text: st.value || '0分' }, h('small', { text: goalLbl })),
+        st.sick ? null : h('div', { class: 'meter', role: 'img', 'aria-label': `目標の ${pct}%` }, h('i', { style: { width: pct + '%' } })),
+        h('span', { class: 'lim', text: 'ピアノれんしゅう記録の時間・目標が自動で入ります' }),
         h('a', { href: C.pianoAppUrl, target: '_blank', rel: 'noopener', text: 'ピアノれんしゅう記録をひらく' }),
       );
     } else {
@@ -459,6 +474,7 @@
   }
 
   function cellText(st, it) {
+    if (st.sick) return '休';
     const mk = st.result === FAIL ? '×' : '';
     let v = st.value;
     if (it.type === 'time') v = K.showTime(K.normTime(v));
@@ -641,12 +657,12 @@
       const subjOpts = [['', 'すべて']].concat((C.drillSubjects || []).map((s) => [s.id, s.name]));
       if (it.subject && !subjOpts.some((o) => o[0] === it.subject)) subjOpts.push([it.subject, it.subject]);
       extra.push(
-        field('1日の目標（枚）', h('input', { type: 'number', min: '1', max: '20', inputmode: 'numeric', value: String(it.goalCount || 1), oninput: (e) => { it.goalCount = Math.max(1, Number(e.target.value) || 1); } })),
+        field('1日の目標（枚・未連携時の予備）', h('input', { type: 'number', min: '1', max: '20', inputmode: 'numeric', value: String(it.goalCount || 1), oninput: (e) => { it.goalCount = Math.max(1, Number(e.target.value) || 1); } })),
         field('教科（空ならすべて）', h('select', { onchange: (e) => { it.subject = e.target.value; } },
           subjOpts.map(([v, t]) => h('option', { value: v, text: t, selected: v === (it.subject || '') })))),
       );
     } else {
-      extra.push(field('目標（分）', h('input', { type: 'number', min: '0', max: '600', inputmode: 'numeric', value: String(it.goalMin || 0), oninput: (e) => { it.goalMin = Math.max(0, Number(e.target.value) || 0); } })));
+      extra.push(field('目標（分・ピアノ未連携時の予備）', h('input', { type: 'number', min: '0', max: '600', inputmode: 'numeric', value: String(it.goalMin || 0), oninput: (e) => { it.goalMin = Math.max(0, Number(e.target.value) || 0); } })));
     }
     const move = (d) => { const j = ii + d; if (j < 0 || j >= p.items.length) return; p.items.splice(j, 0, p.items.splice(ii, 1)[0]); renderPeopleEdit(); };
     return h('div', { class: 'ie' }, [
