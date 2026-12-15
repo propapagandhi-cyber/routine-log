@@ -3,7 +3,7 @@
  * All judging and counting is in core.js; all default values are in config.js.
  */
 (() => {
-  const VERSION = '1.8（2026-12-15）';
+  const VERSION = '1.9（2026-12-15）';
   const C = RoutineConfig, K = Core;
   const { DONE, FAIL } = K;
   const $ = (id) => document.getElementById(id);
@@ -423,11 +423,17 @@
       );
     } else if (it.type === 'drill') {
       if (st.value) ctl.append(h('div', { class: 'pianoval num', text: st.value }), h('div', { class: 'sep' }));
-      ctl.append(mark(DONE), mark(FAIL));
-      const why = !p.drillId ? 'おうちドリルの人とつながっていません（設定）'
+      if (st.result) {
+        ctl.append(chip('手入力を消して自動に戻す', false, () => setEntry(p, it, '', ''), 'ghost'));
+      }
+      const why = !p.drillId ? 'おうちドリルの子どもとつながっていません（設定で選んでください）'
         : !connected() ? '保存先につなげると、ドリルの記録が自動で入ります'
-          : 'おうちドリルを使いはじめる前の日です';
-      ctl.append(h('span', { class: 'lim', text: why }));
+          : st.result ? '手入力の記録が残っているため、自動判定が止まっています'
+            : 'おうちドリルを使いはじめる前の日です';
+      ctl.append(
+        h('span', { class: 'lim', text: why }),
+        h('a', { href: C.drillAppUrl, target: '_blank', rel: 'noopener', text: 'おうちドリルをひらく' }),
+      );
     } else if (st.auto) {
       const pct = st.goalSec ? Math.min(100, Math.round((st.sec / st.goalSec) * 100)) : (st.sec ? 100 : 0);
       ctl.append(
