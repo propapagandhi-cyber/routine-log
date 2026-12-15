@@ -167,6 +167,51 @@
     };
   }
 
+  /** Daily piano goal from piano/settings.json (weekday / holiday / lesson / sick), else fallback item.goalMin. */
+  function pianoGoalFor(ctx, pianoId, date, fallbackMin) {
+    const fb = Math.max(0, Number(fallbackMin) || 0);
+    const ps = ctx && ctx.pianoSettings;
+    const people = ps && Array.isArray(ps.people) ? ps.people : [];
+    const idx = people.findIndex((p) => p && p.id === pianoId);
+    if (idx < 0) return { goalMin: fb, sick: false, lesson: false };
+    const p = people[idx];
+    const sickIds = (ps.sick && ps.sick[date]) || [];
+    if (Array.isArray(sickIds) && sickIds.includes(p.id)) {
+      return { goalMin: 0, sick: true, lesson: false };
+    }
+    const lessons = Array.isArray(ps.lessons) ? ps.lessons : [];
+    if (lessons.includes(date)) {
+      const gl = p.goalL !== undefined && p.goalL !== '' ? Number(p.goalL) : (idx > 0 ? 30 : Number(p.goalH));
+      return { goalMin: Math.max(0, Number.isFinite(gl) ? gl : fb), sick: false, lesson: true };
+    }
+    if (p.goalW !== undefined || p.goalH !== undefined) {
+      const raw = isOff(date) ? (p.goalH !== undefined ? p.goalH : fb) : (p.goalW !== undefined ? p.goalW : fb);
+      return { goalMin: Math.max(0, Number(raw) || 0), sick: false, lesson: false };
+    }
+    return { goalMin: fb, sick: false, lesson: false };
+  }
+
+  /** Daily drill goal from drill/settings.json (weekday / holiday / sick + piano sick), else fallback item.goalCount. */
+  function drillGoalFor(ctx, drillId, date, fallbackCount) {
+    const fb = Math.max(1, Number(fallbackCount) || 1);
+    const ds = ctx && ctx.drillSettings;
+    const children = ds && Array.isArray(ds.children) ? ds.children : [];
+    const ch = children.find((c) => c && c.id === drillId);
+    if (!ch) return { goalCount: fb, sick: false };
+    const drillSick = (ds.sick && ds.sick[date]) || [];
+    const ps = ctx && ctx.pianoSettings;
+    const pianoSick = (ctx && ctx.usePianoSick !== false && ps && ps.sick && ps.sick[date]) || [];
+    const rid = ch.routineId || ch.id;
+    const isSick = (Array.isArray(drillSick) && drillSick.includes(ch.id))
+      || (Array.isArray(pianoSick) && (pianoSick.includes(rid) || pianoSick.includes(ch.id)));
+    if (isSick) return { goalCount: 0, sick: true };
+    if (ch.goalW !== undefined || ch.goalH !== undefined) {
+      const raw = isOff(date) ? (ch.goalH !== undefined ? ch.goalH : fb) : (ch.goalW !== undefined ? ch.goalW : fb);
+      return { goalCount: Math.max(0, Math.round(Number(raw))), sick: false };
+    }
+    return { goalCount: fb, sick: false };
+  }
+
   /** What to show for one item on one day. `auto` is true when piano-log or home-drill decides it. */
   function itemState(ctx, person, item, date) {
     const e = ctx.entries.get(entryId(date, person.id, item.id));
@@ -174,11 +219,17 @@
       const sec = ctx.piano.get(`${date}|${person.pianoId}`) || 0;
       // a stored result (an imported day) stands as long as the piano app has nothing for that day
       if (sec > 0 || (ctx.since && date >= ctx.since && !(e && e.result))) {
-        const goalSec = (Number(item.goalMin) || 0) * 60;
+        const g = pianoGoalFor(ctx, person.pianoId, date, item.goalMin);
+        if (g.sick && sec === 0) {
+          return { result: '', value: 'お休み（体調不良）', auto: true, sec: 0, goalSec: 0, sick: true };
+        }
+        const goalSec = g.goalMin * 60;
         let result = '';
         if (sec > 0 && sec >= goalSec) result = DONE;
-        else if (date < ctx.today) result = FAIL;
-        return { result, value: sec > 0 || date <= ctx.today ? fmtDur(sec) : '', auto: true, sec, goalSec };
+        else if (date < ctx.today && goalSec > 0) result = FAIL;
+        const out = { result, value: sec > 0 || date <= ctx.today ? fmtDur(sec) : '', auto: true, sec, goalSec };
+        if (g.lesson) out.lesson = true;
+        return out;
       }
     }
     if (item.type === 'drill' && person.drillId && ctx.drill) {
@@ -187,10 +238,18 @@
       const count = info.count;
       const dSince = ctx.drillSince || '';
       if (count > 0 || (((dSince && date >= dSince) || (!dSince && date === ctx.today)) && !(e && e.result))) {
-        const goalCount = Math.max(1, Number(item.goalCount) || 1);
+        const dg = drillGoalFor(ctx, person.drillId, date, item.goalCount);
+        if (dg.sick && count === 0) {
+          return {
+            result: '', value: 'お休み（体調不良）', auto: true, sec: 0, goalSec: 0,
+            count: 0, goalCount: 0, bestScore: 0, hasScore: false,
+            subjects: [], subjectNames: [], subjectShorts: [], sick: true,
+          };
+        }
+        const goalCount = dg.goalCount;
         let result = '';
-        if (count >= goalCount) result = DONE;
-        else if (date < ctx.today) result = FAIL;
+        if (goalCount > 0 ? count >= goalCount : count > 0) result = DONE;
+        else if (date < ctx.today && goalCount > 0) result = FAIL;
         const subjectNames = info.subjects.map((id) => subjectName(id, ctx.drillSubjects)).filter(Boolean);
         const subjectShorts = info.subjects.map((id) => subjectShort(id, ctx.drillSubjects)).filter(Boolean);
         let val = '';
@@ -239,11 +298,18 @@
     for (let m = 1; m <= 12; m++) months.push(monthSummary(ctx, person, y, m));
     return months;
   }
-  /** Days in a row with `done`, counted back from today (or from yesterday while today is still open). */
+  /** Days in a row with `done`, counted back from today (or from yesterday while today is still open).
+   *  Sick days neither count nor break the streak (matches piano-log and HomeDrill). */
   function streak(ctx, person, item, max) {
     let date = ctx.today, n = 0;
+    const lim = max || 3660;
     if (itemState(ctx, person, item, date).result !== DONE) date = addDays(date, -1);
-    while (n < (max || 3660) && itemState(ctx, person, item, date).result === DONE) { n++; date = addDays(date, -1); }
+    for (let i = 0; i < lim; i++) {
+      const st = itemState(ctx, person, item, date);
+      if (st.result === DONE) { n++; date = addDays(date, -1); }
+      else if (st.sick) { date = addDays(date, -1); }
+      else break;
+    }
     return n;
   }
   /** done / items for one day, e.g. for the ring around a person. */
@@ -358,7 +424,7 @@
 
   return {
     DONE, FAIL, pad2, dkey, fromKey, addDays, isOff, daysInMonth, monthKey, weekday, normTime, showTime, fmtDur,
-    entryId, limitFor, judgeTime, pianoIndex, pianoSince, drillIndex, drillSince, subjectName, subjectShort, allowanceSummary, itemState, memoOf, rate, monthSummary, yearSummary, streak,
+    entryId, limitFor, judgeTime, pianoIndex, pianoSince, pianoGoalFor, drillIndex, drillSince, drillGoalFor, subjectName, subjectShort, allowanceSummary, itemState, memoOf, rate, monthSummary, yearSummary, streak,
     dayProgress, quickTimes, makeEntry, mergeEntries, clone, cleanItem, seedConfig, normalizeConfig, newId, readImport,
   };
 });

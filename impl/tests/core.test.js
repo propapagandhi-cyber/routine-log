@@ -222,3 +222,64 @@ test('allowanceSummary: reads combined piano + drill balances for children and h
   assert.equal(sum.drill.left, 100);
   assert.equal(sum.totalLeft, 300);
 });
+
+test('piano & drill goals sync from piano/settings.json and drill/settings.json (weekday / holiday / lesson / sick, v1.10)', () => {
+  const pianoItem = { id: 'piano', name: 'ピアノ', type: 'piano', goalMin: 10 };
+  const drillItem = { id: 'drill', name: 'ドリル', type: 'drill', goalCount: 1, subject: '' };
+  const kid = { id: 'p2', name: '長男', color: 1, pianoId: 'p2', drillId: 'p2', items: [pianoItem, drillItem] };
+  const pianoSettings = {
+    people: [
+      { id: 'p1', name: 'おとうさん', goalW: 20, goalH: 45 },
+      { id: 'p2', name: '長男', goalW: 20, goalH: 45, goalL: 30 },
+    ],
+    lessons: ['2026-12-19'],        // Saturday lesson day -> 30 min
+    sick: { '2026-12-17': ['p2'] }, // Thursday sick day -> rest (not fail, does not break streak)
+  };
+  const drillSettings = {
+    children: [{ id: 'p2', name: '長男', routineId: 'p2', goalW: 1, goalH: 2 }],
+    sick: {},
+  };
+  const pianoRecs = [
+    { date: '2026-12-16', people: ['p2'], sec: 1200 }, // Wed 20m -> done (goalW=20)
+    { date: '2026-12-18', people: ['p2'], sec: 900 },  // Fri 15m -> fail (goalW=20, even though item.goalMin=10!)
+    { date: '2026-12-19', people: ['p2'], sec: 1800 }, // Sat lesson 30m -> done (goalL=30)
+    { date: '2026-12-20', people: ['p2'], sec: 2400 }, // Sun 40m -> open today (goalH=45)
+  ];
+  const drillRecs = [
+    { id: 'd1', date: '2026-12-16', childId: 'p2', subject: 'kanji', score: 100 }, // Wed 1 sheet -> done (goalW=1)
+    { id: 'd2', date: '2026-12-19', childId: 'p2', subject: 'kanji', score: 90 },  // Sat 1 sheet -> fail (goalH=2)
+  ];
+  const c = {
+    entries: Core.mergeEntries([], []),
+    piano: Core.pianoIndex(pianoRecs),
+    since: '2026-12-01',
+    pianoSettings,
+    drill: Core.drillIndex(drillRecs),
+    drillSince: '2026-12-01',
+    drillSettings,
+    usePianoSick: true,
+    drillSubjects: Config.drillSubjects,
+    today: '2026-12-20',
+  };
+  // Piano: weekday 20m, sick day rest, weekday 15m fail, lesson 30m done, Sunday 40m/45m open
+  const wedP = Core.itemState(c, kid, pianoItem, '2026-12-16');
+  assert.deepEqual([wedP.result, wedP.goalSec], ['done', 1200]);
+  const thuP = Core.itemState(c, kid, pianoItem, '2026-12-17');
+  assert.deepEqual([thuP.result, thuP.sick, thuP.value], ['', true, 'お休み（体調不良）']);
+  const friP = Core.itemState(c, kid, pianoItem, '2026-12-18');
+  assert.deepEqual([friP.result, friP.goalSec], ['fail', 1200]);
+  const satP = Core.itemState(c, kid, pianoItem, '2026-12-19');
+  assert.deepEqual([satP.result, satP.goalSec, satP.lesson], ['done', 1800, true]);
+  const sunP = Core.itemState(c, kid, pianoItem, '2026-12-20');
+  assert.deepEqual([sunP.result, sunP.goalSec], ['', 2700]);
+  // Streak skips sick day (Wed done, Thu sick -> streak on Thu is 1)
+  assert.equal(Core.streak({ ...c, today: '2026-12-17' }, kid, pianoItem), 1);
+
+  // Drill: weekday 1 sheet done, piano sick day auto-rest, Saturday holiday 1/2 sheets fail
+  const wedD = Core.itemState(c, kid, drillItem, '2026-12-16');
+  assert.deepEqual([wedD.result, wedD.goalCount], ['done', 1]);
+  const thuD = Core.itemState(c, kid, drillItem, '2026-12-17');
+  assert.deepEqual([thuD.result, thuD.sick], ['', true]);
+  const satD = Core.itemState(c, kid, drillItem, '2026-12-19');
+  assert.deepEqual([satD.result, satD.goalCount], ['fail', 2]);
+});
